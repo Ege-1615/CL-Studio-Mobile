@@ -838,6 +838,9 @@ impl<R: AudioRenderer> AudioOutput<R> {
             step: SUB_BLOCK,
             clock: None,
             load: 0.0,
+            ahead: false,
+            rolling: false,
+            halted: false,
         };
         let output = Self {
             stream: None,
@@ -1149,6 +1152,13 @@ struct CallbackState<R: AudioRenderer> {
     /// The load the snapshot reads, averaged (none on the web, which has no clock here).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     load: f32,
+    /// It renders ahead of the device ([`crate::ahead`]), so a slow block is no underrun.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    ahead: bool,
+    /// The transport runs, by the commands taken; and one just taken stopped or moved it, so what is queued ahead is
+    /// not to be heard ([`crate::ahead::Queue::drop_queued`]).
+    rolling: bool,
+    halted: bool,
 }
 
 /// A stream's callback with no device ([`AudioOutput::offline`]).
@@ -1236,7 +1246,7 @@ impl<R: AudioRenderer> CallbackState<R> {
             // ponytail: a callback slower than its buffer counts as the underrun it makes, on Windows only: WASAPI's
             // output reports no xruns, while the other backends' reports count ([`Shared::report`]) and a slow
             // callback's xrun would count twice. Count both everywhere if the reports ever miss some.
-            if load > 1.0 && cfg!(target_os = "windows") {
+            if load > 1.0 && cfg!(target_os = "windows") && !self.ahead {
                 self.shared.underruns.fetch_add(1, Ordering::Release);
             }
         }
@@ -1302,9 +1312,18 @@ impl<R: AudioRenderer> CallbackState<R> {
                         index,
                         value,
                     } => self.renderer.set_param(channel, instance_id, index, value),
-                    AudioCommand::Play => self.renderer.play(),
-                    AudioCommand::Stop => self.renderer.stop(),
-                    AudioCommand::Seek(tick) => self.renderer.seek(tick),
+                    AudioCommand::Play => {
+                        self.rolling = true;
+                        self.renderer.play();
+                    }
+                    AudioCommand::Stop => {
+                        (self.rolling, self.halted) = (false, true);
+                        self.renderer.stop();
+                    }
+                    AudioCommand::Seek(tick) => {
+                        self.halted = true;
+                        self.renderer.seek(tick);
+                    }
                     AudioCommand::NoteOn {
                         channel,
                         key,
@@ -1346,6 +1365,10 @@ impl<R: AudioRenderer> CallbackState<R> {
     }
 
     fn replace(&mut self, mut renderer: Box<R>, meters: Arc<MeterBank>) {
+        // One that adopts nothing starts stopped.
+        if !renderer.adopts() {
+            (self.rolling, self.halted) = (false, true);
+        }
         renderer.take_over(&mut self.renderer);
         let old = std::mem::replace(&mut self.renderer, renderer);
         let old_meters = std::mem::replace(&mut self.meters, meters);
@@ -1366,6 +1389,10 @@ where
     E: FnMut(cpal::Error) + Send + 'static,
 {
     let sample_rate = config.sample_rate;
+    #[cfg(not(target_arch = "wasm32"))]
+    if crate::ahead::on() {
+        return build_ahead::<T, R, E>(device, config, channels, state, error);
+    }
     let mut scratch = vec![0.0_f32; SUB_BLOCK * channels];
     device.build_output_stream(
         config,
@@ -1398,9 +1425,147 @@ where
     )
 }
 
+/// `sample` for the device.
+#[cfg(not(target_arch = "wasm32"))]
+fn device_sample<T: cpal::SizedSample + cpal::FromSample<f32>>(sample: f32) -> T {
+    T::from_sample(if sample.is_finite() {
+        sample.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    })
+}
+
+/// One step of the render thread ([`crate::ahead::Thread::start`]): a sub-block into `queue` while it holds less than it
+/// should, heard once what is queued before it and the device's own `latency` (ns) have played.
+#[cfg(not(target_arch = "wasm32"))]
+fn render_ahead<R: AudioRenderer>(
+    state: &mut CallbackState<R>,
+    queue: &crate::ahead::Queue,
+    channels: usize,
+    sample_rate: u32,
+    latency: u64,
+    scratch: &mut [f32],
+) -> bool {
+    let queued = queue.queued();
+    // Commands waiting are taken at once: a Stop drops what is queued.
+    let waiting = !state.receiver.is_empty() && queued < crate::ahead::FRAMES + SUB_BLOCK;
+    if queued >= queue.target(state.rolling) && !waiting {
+        return false;
+    }
+    state.dispatch();
+    if std::mem::take(&mut state.halted) {
+        queue.drop_queued();
+        // The next block is heard sooner than the clock had it.
+        state.clock = None;
+    }
+    let ahead = queue.queued() as f64 * 1e9 / f64::from(sample_rate);
+    let latency = std::time::Duration::from_nanos(ahead as u64 + latency);
+    let now = clock().map(|now| (now, latency));
+    state.callback(
+        SUB_BLOCK,
+        channels,
+        sample_rate,
+        now,
+        scratch,
+        |_, rendered| queue.write(rendered),
+    );
+    true
+}
+
+/// [`build_stream`] with the sound rendered ahead on a thread of its own ([`crate::ahead`]): the callback copies it out.
+#[cfg(not(target_arch = "wasm32"))]
+fn build_ahead<T, R, E>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    channels: usize,
+    mut state: CallbackState<R>,
+    error: E,
+) -> Result<cpal::Stream, cpal::Error>
+where
+    T: cpal::SizedSample + cpal::FromSample<f32> + 'static,
+    R: AudioRenderer,
+    E: FnMut(cpal::Error) + Send + 'static,
+{
+    use crate::ahead::{Queue, Thread};
+    let sample_rate = config.sample_rate;
+    let shared = state.shared.clone();
+    state.ahead = true;
+    // The device's latency as its callback last reported it, ns.
+    let latency = Arc::new(AtomicU64::new(0));
+    let reported = latency.clone();
+    let mut scratch = vec![0.0_f32; SUB_BLOCK * channels];
+    let queue = Arc::new(Queue::new(channels));
+    let thread = Thread::start(queue, move |queue| {
+        let latency = reported.load(Ordering::Relaxed);
+        render_ahead(
+            &mut state,
+            queue,
+            channels,
+            sample_rate,
+            latency,
+            &mut scratch,
+        )
+    })
+    .map_err(|_| cpal::Error::from(cpal::ErrorKind::DeviceNotAvailable))?;
+    let mut read = vec![0.0_f32; SUB_BLOCK * channels];
+    device.build_output_stream(
+        config,
+        move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+            let frames = data.len() / channels.max(1);
+            // With the queue as a recording hears it.
+            let heard = frames + crate::ahead::SHORT.max(2 * frames);
+            let _ = (shared.buffer_frames).compare_exchange(
+                0,
+                u32::try_from(heard).unwrap_or(u32::MAX),
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+            let stamp = info.timestamp();
+            let nanos = stamp.playback.duration_since(stamp.callback).as_nanos();
+            latency.store(nanos.min(1_000_000_000) as u64, Ordering::Relaxed);
+            let mut missed = false;
+            for data in data.chunks_mut(read.len()) {
+                let read = &mut read[..data.len()];
+                missed |= thread.queue.read(read);
+                for (output, &sample) in data.iter_mut().zip(&*read) {
+                    *output = device_sample(sample);
+                }
+            }
+            if missed {
+                shared.underruns.fetch_add(1, Ordering::Release);
+            }
+            thread.wake();
+        },
+        error,
+        None,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rendering ahead: the queue fills while the transport runs, and a Stop is heard at once, what was queued dropped.
+    #[test]
+    fn a_stop_drops_the_sound_rendered_ahead() {
+        let (mut output, mut state) = AudioOutput::unstarted(renderer(), 48_000);
+        state.ahead = true;
+        let queue = crate::ahead::Queue::new(2);
+        let mut scratch = vec![0.0; 2 * SUB_BLOCK];
+        let mut fill = |state: &mut CallbackState<TestRenderer>| {
+            while render_ahead(state, &queue, 2, 48_000, 0, &mut scratch) {}
+            queue.queued()
+        };
+        assert_eq!(fill(&mut state), crate::ahead::SHORT);
+        assert!(output.send(AudioCommand::Play).is_ok());
+        assert_eq!(fill(&mut state), crate::ahead::FRAMES);
+        let tick = output.snapshot().transport_tick;
+        assert!(tick >= crate::ahead::FRAMES as u64 - 2 * crate::ahead::SHORT as u64);
+        // Heard now: near the start, not where the renderer is.
+        assert!(output.snapshot().heard_tick < tick / 2);
+        assert!(output.send(AudioCommand::Stop).is_ok());
+        assert_eq!(fill(&mut state), crate::ahead::SHORT);
+    }
 
     struct TestRenderer {
         tick: u64,
@@ -2099,6 +2264,9 @@ mod tests {
             step: SUB_BLOCK,
             clock: None,
             load: 0.0,
+            ahead: false,
+            rolling: false,
+            halted: false,
         };
         assert!(
             sender

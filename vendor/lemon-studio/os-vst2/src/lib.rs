@@ -913,6 +913,11 @@ impl Plugin {
 }
 
 impl os_host::Plugin for Plugin {
+    // WL Studio (vendored addition): VST 2 has no per-note tuning.
+    fn glide(&self) -> os_host::Glide {
+        os_host::Glide::Bend
+    }
+
     fn desc(&self) -> &Descriptor {
         &self.desc
     }

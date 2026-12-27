@@ -302,6 +302,7 @@ pub fn show(
     settings.set_midi_ports(app.midi_devices);
     settings.content = app.files.content_dir();
     settings.plugins = cfg!(plugin_host);
+    settings.install = cfg!(not(target_arch = "wasm32"));
     settings.orientation = cfg!(target_os = "android");
     #[cfg(target_os = "android")]
     if *tab == MenuTab::Settings {
@@ -331,7 +332,15 @@ pub fn show(
             false => sounds_download_question(),
         });
     }
-    plugin_folders(settings.take_plugin_action(), app.settings);
+    let picked = settings.take_plugin_action();
+    #[cfg(not(target_arch = "wasm32"))]
+    if picked == Some(crate::ui::settings_tab::PluginAction::Install)
+        && let Some(user) = app.files.user_dir()
+    {
+        let folder = user.join(crate::plugins::unpack::FOLDER);
+        crate::plugins::unpack::pick(folder, ui.ctx().clone());
+    }
+    plugin_folders(picked, app.settings);
     nav = nav.or(library_folders(settings.take_library_tap(), app));
     let action = action.or(answered);
     *tab = state.menu.tab;
@@ -523,6 +532,7 @@ fn plugin_folders(
     use crate::ui::settings_tab::PluginAction;
     let Some(action) = action else { return };
     let all = match action {
+        PluginAction::Install => return,
         PluginAction::Rescan => true,
         PluginAction::Forgot => false,
         PluginAction::AddFolder => {

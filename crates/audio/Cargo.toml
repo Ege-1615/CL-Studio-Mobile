@@ -29,3 +29,9 @@ os-engine = { path = "../../vendor/lemon-studio/os-engine" }
 # THIRD_PARTY_NOTICES.md.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 signalsmith-stretch = "0.1.3"
+
+# The render thread's priority (`ahead.rs`).
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+libc = "0.2"
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading"] }

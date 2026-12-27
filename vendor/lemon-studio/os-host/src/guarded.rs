@@ -206,6 +206,10 @@ impl<P: Plugin> Plugin for Guarded<P> {
     fn editor_size(&self) -> Option<(u32, u32)> {
         self.look(None, |p| p.editor_size())
     }
+    // WL Studio (vendored addition).
+    fn glide(&self) -> crate::Glide {
+        self.look(crate::Glide::Notes, |p| p.glide())
+    }
     // Honeydew (vendored addition): a sidechain.
     fn sidechain(&self) -> bool {
         self.look(false, |p| p.sidechain())

@@ -3,7 +3,7 @@
 //! tries its lock with a shared, bounded wait for the whole audio callback. If the deadline passes, an instrument
 //! keeps its notes for the next block and plays silence; an effect passes the sound through. Nothing here allocates.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::sync::{MutexGuard, TryLockError};
 #[cfg(not(target_arch = "wasm32"))]
@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 use honeydew_audio::instrument::Instrument;
 use honeydew_audio::{ExternalEffect, ProcessContext};
 use os_engine::TransportInfo;
-use os_host::SharedPlugin;
+use os_host::{Glide, SharedPlugin};
 
 static LOCK_MISSES: AtomicU64 = AtomicU64::new(0);
 static RECOVERED_WAITS: AtomicU64 = AtomicU64::new(0);
@@ -64,6 +64,10 @@ fn wait_limit(frames: usize, sample_rate: f32) -> Duration {
     if frames == 0 || !sample_rate.is_finite() || sample_rate <= 0.0 {
         return Duration::ZERO;
     }
+    // Rendered ahead of the device, there is time to wait for a plugin its window holds.
+    if honeydew_audio::ahead::rendering_ahead() {
+        return Duration::from_millis(40);
+    }
     Duration::from_secs_f64((frames as f64 / f64::from(sample_rate) / 4.0).min(0.003))
 }
 
@@ -108,6 +112,11 @@ pub(crate) struct ParamShared {
     /// so a CC the song never moves is never sent: a plugin's own default stays (an expression CC #11 at 0 would mute
     /// it).
     controllers: [AtomicU32; CONTROLLERS],
+    /// The plugin's slide range as the user set it, semitones ([`super::SLIDE_RANGES`]); 0: automatic.
+    slide_range: AtomicU8,
+    /// Where its slides have the plugin, which outlives an engine build as the plugin does. Taken only with the plugin's
+    /// lock held, so nothing waits for it.
+    bend: Mutex<Bend>,
 }
 
 /// Channel params 4..=134: Pitch Bend, Aftertouch, an unused one and the 128 MIDI CCs.
@@ -125,7 +134,13 @@ impl ParamShared {
             controllers: std::array::from_fn(|i| {
                 AtomicU32::new(if i == 0 { 0.5f32 } else { 0.0 }.to_bits())
             }),
+            slide_range: AtomicU8::new(0),
+            bend: Mutex::new(Bend::new()),
         }
+    }
+
+    pub(crate) fn set_slide_range(&self, semitones: u8) {
+        self.slide_range.store(semitones, Ordering::Relaxed);
     }
 
     /// Whether channel param `index` moved from what was last sent to `value` (and is now sent).
@@ -217,14 +232,130 @@ pub(crate) struct PluginInstrument {
     held: [bool; 128],
     /// #125: the keys started since the plugin last had no voices, held or ringing: a slide tunes their voices.
     ringing: [bool; 128],
-    /// The slide's pitch offset in semitones the engine last set ([`Instrument::set_slide`]), and the one sent.
-    slide: f32,
-    tuned: f32,
+    /// The slide's pitch offset in semitones the engine last set ([`Instrument::set_slide`]), until a block sends it.
+    slide: Option<f32>,
+    /// How the plugin takes a slide.
+    glide: Glide,
     reset: bool,
     /// It takes the sustain pedal itself ([`Instrument::takes_pedal`]).
     pedal: bool,
     left: Vec<f32>,
     right: Vec<f32>,
+}
+
+/// Slides of a plugin without a tuning per note (WL Studio): pitch bend over the plugin's range. A slide that leaves the
+/// range starts its notes again on a nearer key, where the bend has room, and glides on; so any plugin ends on the
+/// slide's pitch, and one whose range covers the slide glides without a break. One that takes no bend steps by key.
+struct Bend {
+    /// The key each held key sounds on now.
+    on: [u8; 128],
+    velocity: [f32; 128],
+    /// The keys the slide under way moves, by their semitones: those held when it began.
+    base: i32,
+    /// The bend last sent, −1 … 1 of the range.
+    sent: f32,
+    /// The range the plugin was last told ([`Bend::RANGE`]), 0 none.
+    told: u8,
+}
+
+impl Bend {
+    /// The range a plugin that says nothing has, by the MIDI standard.
+    const DEFAULT: f32 = 2.0;
+
+    fn new() -> Self {
+        Self {
+            on: std::array::from_fn(|k| k as u8),
+            velocity: [0.0; 128],
+            base: 0,
+            sent: 0.0,
+            told: 0,
+        }
+    }
+
+    /// The semitones the plugin's bend spans each way: the user's setting, else the standard's.
+    fn span(glide: Glide, set: u8) -> f32 {
+        match (glide, set) {
+            (Glide::Notes, 0) => 0.0,
+            (_, 0) => Self::DEFAULT,
+            (_, set) => f32::from(set),
+        }
+    }
+
+    fn send(&mut self, plugin: &mut dyn os_host::Plugin, bend: f32) {
+        if bend != self.sent {
+            self.sent = bend;
+            let v = ((bend * 8192.0).round() as i32 + 8192).clamp(0, 16383) as u16;
+            plugin.midi(0, [0xE0, (v & 0x7F) as u8, (v >> 7) as u8]);
+        }
+    }
+
+    /// Tells the plugin the range the user set, as MIDI does (RPN 0); a plugin that ignores it needs the same range set
+    /// in its own window.
+    fn tell(&mut self, plugin: &mut dyn os_host::Plugin, set: u8) {
+        if set != self.told {
+            self.told = set;
+            let range = if set == 0 { Self::DEFAULT as u8 } else { set };
+            for [cc, value] in [
+                [101, 0],
+                [100, 0],
+                [6, range],
+                [38, 0],
+                [101, 127],
+                [100, 127],
+            ] {
+                plugin.midi(0, [0xB0, cc, value]);
+            }
+        }
+    }
+
+    /// A new note starts unbent, and the slide before it is over.
+    fn note_on(&mut self, plugin: &mut dyn os_host::Plugin, key: u8, velocity: f32) {
+        self.send(plugin, 0.0);
+        self.base = 0;
+        // Its last note, slid to another key and not let go yet.
+        let from = self.on[usize::from(key)];
+        if from != key {
+            plugin.note_off(0, from);
+        }
+        (self.on[usize::from(key)], self.velocity[usize::from(key)]) = (key, velocity);
+    }
+
+    /// The `held` keys glide to `pitch` semitones above their own.
+    fn slide(
+        &mut self,
+        plugin: &mut dyn os_host::Plugin,
+        held: &[bool; 128],
+        pitch: f32,
+        span: f32,
+    ) {
+        if (pitch - self.base as f32).abs() > span + 1e-3 {
+            // As far ahead as the bend still reaches back from, so that the glide goes on without another start for long.
+            let ahead = span.floor() * (pitch - self.base as f32).signum();
+            self.base = (pitch + ahead).round() as i32;
+            // Rounding may leave it just out of reach.
+            if (pitch - self.base as f32).abs() > span {
+                self.base = pitch.round() as i32;
+            }
+            let bend = if span > 0.0 {
+                (pitch - self.base as f32) / span
+            } else {
+                0.0
+            };
+            self.send(plugin, bend.clamp(-1.0, 1.0));
+            for key in (0..128u8).filter(|&k| held[usize::from(k)]) {
+                let k = usize::from(key);
+                let to = (i32::from(key) + self.base).clamp(0, 127) as u8;
+                if to != self.on[k] {
+                    let from = std::mem::replace(&mut self.on[k], to);
+                    // The new note first: a legato patch glides on without a new attack.
+                    plugin.note_on(0, to, self.velocity[k]);
+                    plugin.note_off(0, from);
+                }
+            }
+        } else if span > 0.0 {
+            self.send(plugin, ((pitch - self.base as f32) / span).clamp(-1.0, 1.0));
+        }
+    }
 }
 
 impl PluginInstrument {
@@ -236,7 +367,9 @@ impl PluginInstrument {
         max_block: usize,
         pedal: bool,
     ) -> Self {
+        let glide = plugin.lock().map_or(Glide::PerNote, |p| p.glide());
         Self {
+            glide,
             plugin,
             params,
             rate,
@@ -246,8 +379,7 @@ impl PluginInstrument {
             queued: 0,
             held: [false; 128],
             ringing: [false; 128],
-            slide: 0.0,
-            tuned: 0.0,
+            slide: None,
             reset: false,
             left: vec![0.0; max_block.max(1)],
             right: vec![0.0; max_block.max(1)],
@@ -295,7 +427,7 @@ impl Instrument for PluginInstrument {
         self.queued = 0;
         self.held = [false; 128];
         self.ringing = [false; 128];
-        (self.slide, self.tuned) = (0.0, 0.0);
+        self.slide = None;
         self.reset = true;
     }
 
@@ -303,23 +435,48 @@ impl Instrument for PluginInstrument {
         let Some(mut plugin) = lock_plugin(&self.plugin) else {
             return;
         };
+        let mut bend = (self.params.bend.lock()).unwrap_or_else(|e| e.into_inner());
         if std::mem::take(&mut self.reset) {
             plugin.reset();
+            bend.send(&mut *plugin, 0.0);
+            *bend = Bend {
+                told: bend.told,
+                ..Bend::new()
+            };
+        }
+        let range = self.params.slide_range.load(Ordering::Relaxed);
+        // A range set by the user: its slides bend, also where the plugin says it tunes its notes.
+        let bends = self.glide != Glide::PerNote || range != 0;
+        if bends {
+            bend.tell(&mut *plugin, range);
         }
         self.params.flush(|i, v| plugin.param(0, i, v));
         for event in &self.queue[..self.queued] {
             match *event {
-                Pending::On(key, velocity) => plugin.note_on(0, key, velocity),
-                Pending::Off(key) => plugin.note_off(0, key),
+                Pending::On(key, velocity) => {
+                    if bends {
+                        bend.note_on(&mut *plugin, key, velocity);
+                    }
+                    plugin.note_on(0, key, velocity);
+                }
+                // On the key it slid to.
+                Pending::Off(key) => {
+                    let at = &mut bend.on[usize::from(key)];
+                    plugin.note_off(0, std::mem::replace(at, key));
+                }
                 Pending::Midi(message) => plugin.midi(0, message),
             }
         }
         self.queued = 0;
         // Slides as the built-in synths take them: each voice sounding is tuned to the offset, a new one starts at 0.
-        if self.slide != self.tuned {
-            self.tuned = self.slide;
-            for key in (0..128u8).filter(|&k| self.ringing[usize::from(k)]) {
-                plugin.tune(0, key, self.slide);
+        if let Some(pitch) = self.slide.take() {
+            if bends {
+                let span = Bend::span(self.glide, range);
+                bend.slide(&mut *plugin, &self.held, pitch, span);
+            } else {
+                for key in (0..128u8).filter(|&k| self.ringing[usize::from(k)]) {
+                    plugin.tune(0, key, pitch);
+                }
             }
         }
         for (out_l, out_r) in left
@@ -370,11 +527,12 @@ impl Instrument for PluginInstrument {
         self.pedal
     }
 
-    /// #125: the pitch offset tunes the plugin's voices (`tune`, a CLAP tuning expression) at the next block. A plugin
+    /// #125: the pitch offset tunes the plugin's voices (`tune`, a tuning expression) at the next block, or bends them
+    /// where the plugin has no such tuning ([`Bend`]). A plugin
     /// has no per-voice velocity, and a voice's pan only at its start, so a slide's pan and velocity are not sent.
     fn set_slide(&mut self, pitch: f32, _pan: f32, _velocity: f32) {
         if pitch.is_finite() {
-            self.slide = pitch;
+            self.slide = Some(pitch);
         }
     }
 }
@@ -453,6 +611,135 @@ impl ExternalEffect for PluginEffect {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod wait_tests {
     use super::*;
+
+    /// A plugin that keeps what it is told: notes on and off, bends, tunings and controllers.
+    struct Told(Glide, Vec<String>);
+
+    impl os_engine::Instrument for Told {
+        fn note_on(&mut self, _: u32, key: u8, _: f32) {
+            self.1.push(format!("on {key}"));
+        }
+        fn note_off(&mut self, _: u32, key: u8) {
+            self.1.push(format!("off {key}"));
+        }
+        fn tune(&mut self, _: u32, key: u8, semitones: f32) {
+            self.1.push(format!("tune {key} {semitones}"));
+        }
+        fn midi(&mut self, _: u32, [status, a, b]: [u8; 3]) {
+            let bend = (i32::from(b) << 7 | i32::from(a)) - 8192;
+            self.1.push(match status {
+                0xE0 => format!("bend {bend}"),
+                _ => format!("cc {a} {b}"),
+            });
+        }
+        fn process(&mut self, _: u32, _: &mut [f32], _: &mut [f32]) {}
+        fn active(&self) -> bool {
+            true
+        }
+        fn voices(&self) -> usize {
+            1
+        }
+        fn reset(&mut self) {}
+    }
+    impl os_engine::HostedEffect for Told {
+        fn process_fx(&mut self, _: u32, _: &mut [f32], _: &mut [f32]) {}
+        fn reset_fx(&mut self) {}
+    }
+    impl os_host::Plugin for Told {
+        fn desc(&self) -> &os_host::Descriptor {
+            unreachable!()
+        }
+        fn glide(&self) -> Glide {
+            self.0
+        }
+        fn activate(&mut self, _: u32) -> bool {
+            true
+        }
+        fn idle(&mut self) {}
+        fn has_editor(&self) -> bool {
+            false
+        }
+        fn editor_open(&self) -> bool {
+            false
+        }
+        fn open_editor(&mut self, _: *mut std::ffi::c_void, _: f32) -> Result<(u32, u32), String> {
+            Err(String::new())
+        }
+        fn editor_size(&self) -> Option<(u32, u32)> {
+            None
+        }
+        fn close_editor(&mut self) {}
+        fn save_state(&self) -> Option<Vec<u8>> {
+            Some(self.1.join(", ").into_bytes())
+        }
+        fn load_state(&mut self, _: &[u8]) -> bool {
+            self.1.clear();
+            true
+        }
+    }
+
+    /// What a plugin that glides by `glide` is told for note 60 and its slides to `pitches`, one a block, then its end
+    /// and another note, with the user's range `range`.
+    fn slid(glide: Glide, range: u8, pitches: &[f32]) -> String {
+        let plugin: SharedPlugin = Arc::new(Mutex::new(Told(glide, Vec::new())));
+        let params = Arc::new(ParamShared::new(&[]));
+        params.set_slide_range(range);
+        let mut played = PluginInstrument::new(plugin.clone(), params, 48_000, 4, 64, true);
+        let mut block = |f: &mut dyn FnMut(&mut PluginInstrument)| {
+            f(&mut played);
+            let context = ProcessContext {
+                sample_rate: 48_000.0,
+                tempo_bpm: 120.0,
+                start_beat: 0.0,
+                playing: false,
+            };
+            played.process(&mut [0.0; 64], &mut [0.0; 64], context);
+        };
+        block(&mut |p| p.note_on(60, 1.0, 0.5));
+        for &pitch in pitches {
+            block(&mut |p| p.set_slide(pitch, 0.0, 0.0));
+        }
+        block(&mut |p| p.note_off(60));
+        block(&mut |p| p.note_on(62, 1.0, 0.5));
+        String::from_utf8(plugin.lock().unwrap().save_state().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_plugin_that_tunes_its_notes_gets_each_slide_as_a_tuning() {
+        let told = slid(Glide::PerNote, 0, &[6.0, 12.0]);
+        assert_eq!(told, "on 60, tune 60 6, tune 60 12, off 60, on 62");
+    }
+
+    /// Within its 2 semitones the bend alone glides, and the next note starts unbent. Past them the note starts again on
+    /// a key the bend reaches the slide from, and its end is that key's.
+    #[test]
+    fn a_plugin_without_tunings_bends_and_ends_on_the_slides_pitch() {
+        let told = slid(Glide::Bend, 0, &[1.0, 2.0]);
+        assert_eq!(told, "on 60, bend 4096, bend 8191, off 60, bend 0, on 62");
+        let told = slid(Glide::Bend, 0, &[1.0, 3.0, 5.0, 7.0]);
+        assert_eq!(
+            told,
+            "on 60, bend 4096, bend -8192, on 65, off 60, bend 0, bend 8191, off 65, bend 0, on 62"
+        );
+    }
+
+    /// The range the user set: the plugin is told it (RPN 0), and an octave glides without another start.
+    #[test]
+    fn a_set_slide_range_bends_a_whole_octave() {
+        let told = slid(Glide::Bend, 12, &[6.0, 12.0]);
+        let rpn = "cc 101 0, cc 100 0, cc 6 12, cc 38 0, cc 101 127, cc 100 127";
+        assert_eq!(
+            told,
+            format!("{rpn}, on 60, bend 4096, bend 8191, off 60, bend 0, on 62")
+        );
+        assert!(slid(Glide::PerNote, 12, &[12.0]).contains("bend 8191"));
+    }
+
+    #[test]
+    fn a_plugin_that_takes_neither_steps_by_key() {
+        let told = slid(Glide::Notes, 0, &[0.4, 1.0, 2.0]);
+        assert_eq!(told, "on 60, on 61, off 60, on 62, off 61, off 62, on 62");
+    }
 
     #[test]
     fn budget_is_shared_and_scales_down_for_small_buffers() {

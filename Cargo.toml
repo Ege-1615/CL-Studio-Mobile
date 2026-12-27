@@ -142,6 +142,12 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWindow", "NSView"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# WL Studio's `Download Plugin` (`plugins/unpack.rs`): what setup programs hold, read without running them. Pure Rust.
+inno = { version = "0.7.6", features = ["extract"] }
+nsis = "0.6.4"
+sevenz-rust2 = { version = "0.30", default-features = false, features = ["bzip2", "deflate", "ppmd"] }
+cab = "0.6"
+msi = "0.11"
 # Already in the tree through eframe's egui-winit, which opens links with it. `hardened`: only http(s) URLs open, never
 # a song link that fails to parse as a local file path (the PROJECT tab's `Open`).
 webbrowser = { version = "1.2.4", features = ["hardened"] }

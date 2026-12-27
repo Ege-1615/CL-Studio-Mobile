@@ -606,6 +606,28 @@ impl ProjectFiles {
         }
     }
 
+    /// Offers the `files` in `dir` that the app opens itself (a plugin's setup unpacked there, WL Studio), as a picked
+    /// folder's: how many there are.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn offer_folder(&mut self, dir: &Path, files: &[PathBuf]) -> usize {
+        let name = dir.file_name().unwrap_or_default();
+        let known: Vec<(String, String)> = (files.iter())
+            .filter(|f| import_folder(f).is_some())
+            .map(|f| {
+                let inner = Path::new(name).join(f);
+                (
+                    inner.to_string_lossy().replace('\\', "/"),
+                    dir.join(f).to_string_lossy().into_owned(),
+                )
+            })
+            .collect();
+        let n = known.len();
+        if n > 0 && self.copying.is_none() {
+            self.folder_picked(known);
+        }
+        n
+    }
+
     /// The folder picked ([`FileEvent::Folder`]): its known files ask `Import %d files?`, as an archive's do.
     pub(super) fn folder_picked(&mut self, files: Vec<(String, String)>) {
         let entries = files.iter().map(|(path, _)| Entry {

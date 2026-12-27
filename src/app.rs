@@ -611,6 +611,10 @@ impl HoneydewApp {
                 self.audio
                     .set_sound_mode(&self.song, self.settings.sound_mode);
             }
+            if self.settings.smooth_sound != self.settings_saved.smooth_sound {
+                self.audio
+                    .set_smooth_sound(&self.song, self.settings.smooth_sound);
+            }
             if self.settings.multi_core != self.settings_saved.multi_core {
                 self.audio.set_multi_core(self.settings.multi_core);
             }
@@ -1783,6 +1787,8 @@ impl HoneydewApp {
             || monitors
             || rack.and_then(|c| channels.get(c)).is_some_and(records)
             || calibrating;
+        // Whoever plays or sings along hears it soon.
+        honeydew_audio::ahead::set_short(self.main_screen.armed || wanted);
         // A channel's own `INPUT` device, else `Audio input:`'s (the calibration's always). On Android a channel's pick
         // is its ports only, on the one input the setting picks.
         let chosen = Some(self.settings.audio_input.clone()).filter(|d| !d.is_empty());
@@ -2237,6 +2243,7 @@ impl HoneydewApp {
                 .set_low_latency_preference(self.settings.low_latency);
             self.audio
                 .set_sound_mode_preference(self.settings.sound_mode);
+            honeydew_audio::ahead::set(self.settings.smooth_sound);
             let solo = self.solo();
             let song = solo.as_ref().unwrap_or(&self.song);
             let read = sample_cache::reader(&self.files);

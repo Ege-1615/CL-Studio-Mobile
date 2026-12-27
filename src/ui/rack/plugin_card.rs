@@ -8,6 +8,7 @@ use eframe::egui::{Align2, Color32, Rect, Ui, pos2, vec2};
 use crate::metrics::FontSize;
 use crate::plugins::{self, State};
 use crate::song::ModuleInstance;
+use crate::song::plugin::PLUGIN_INSTRUMENT;
 use crate::ui::UiCtx;
 use crate::ui::widgets::{self, Control};
 
@@ -17,6 +18,17 @@ const ROW: f32 = 1.2;
 const SLIDER: f32 = 1.5;
 /// The page buttons' width, in U.
 const PAGE_W: f32 = 1.5;
+
+/// The slide range button's width, in U.
+const SLIDE_W: f32 = 4.0;
+
+/// The slide range button's text for `range` semitones ([`plugins::SLIDE_RANGES`]).
+fn slide_label(range: u8) -> String {
+    match range {
+        0 => "Slide: auto".into(),
+        _ => format!("Slide: ±{range}"),
+    }
+}
 
 /// A plugin card's own state: its page of params.
 #[derive(Debug, Default)]
@@ -69,6 +81,26 @@ pub(super) fn show(
         right -= 2.0 * PAGE_W * u;
     }
     let plugin = module.file.plugin.as_deref();
+    // An instrument's slide range: each click takes the next one.
+    if let Some(plugin) = plugin.filter(|_| module.type_id == PLUGIN_INSTRUMENT) {
+        let uid = plugin.uid();
+        let range = plugins::slide_range(&uid);
+        let rect = Rect::from_min_size(
+            pos2(right - SLIDE_W * u, row.top()),
+            vec2(SLIDE_W * u, ROW * u),
+        );
+        let label = slide_label(range);
+        let c = Control {
+            label_font: FontSize::Pt10,
+            ..Control::new(id.with("slide range"), rect, &label, ink, 0.0)
+        };
+        if widgets::text_button(ui, cx, &c).clicked() {
+            let ranges = plugins::SLIDE_RANGES;
+            let at = ranges.iter().position(|&r| r == range).unwrap_or(0);
+            plugins::set_slide_range(&uid, ranges[(at + 1) % ranges.len()]);
+        }
+        right -= SLIDE_W * u;
+    }
     let status = match (&state, plugin) {
         (_, None) => "No plugin".to_owned(),
         (Some(State::Missing(why)), _) => why.clone(),

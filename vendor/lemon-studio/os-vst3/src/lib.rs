@@ -1253,6 +1253,25 @@ impl NoteIds {
 }
 
 impl os_host::Plugin for Plugin {
+    // WL Studio (vendored addition): the tuning note expression where the controller lists it, else pitch bend where the
+    // controller maps it to a parameter.
+    fn glide(&self) -> os_host::Glide {
+        use os_host::Glide;
+        use vst3_sys::vst::{INoteExpressionController, NoteExpressionTypeInfo};
+        if let Some(notes) = self.controller.as_ref().and_then(|c| c.cast::<dyn INoteExpressionController>()) {
+            for i in 0..unsafe { notes.get_note_expression_count(0, 0) }.clamp(0, 1024) {
+                let mut info: NoteExpressionTypeInfo = unsafe { std::mem::zeroed() };
+                if unsafe { notes.get_note_expression_info(0, 0, i, &mut info) } == kResultOk && info.type_id == TUNING_TYPE_ID {
+                    return Glide::PerNote;
+                }
+            }
+        }
+        match self.midi_map.get(129) {
+            Some(&id) if id != u32::MAX => Glide::Bend,
+            _ => Glide::Notes,
+        }
+    }
+
     fn desc(&self) -> &Descriptor {
         &self.desc
     }

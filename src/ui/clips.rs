@@ -1734,6 +1734,12 @@ impl Clips {
             ),
             MorePage::Chop => ("clip_chop", chop_items()),
             MorePage::Tempo(bpm) => ("clip_tempo", tempo_items(bpm, app.song.tempo_bpm)),
+            MorePage::Stretch => (
+                "clip_stretch",
+                clips.first().map_or(Vec::new(), |clip| {
+                    stretch_items(clip, app.song.time_sig.bar_beats() as u8)
+                }),
+            ),
             MorePage::Key(found) => ("clip_key", key_items("Sample", found)),
         };
         let result = popup::show(
@@ -1816,6 +1822,19 @@ impl Clips {
             MoreOp::TempoDouble => MorePage::Tempo((bpm * 2.0).min(hi)),
             MoreOp::DetectKey => {
                 MorePage::Key(sample().and_then(|(s, _)| key::detect(&s.data, 0..usize::MAX)))
+            }
+            MoreOp::TimeStretch => MorePage::Stretch,
+            MoreOp::StretchStep(_)
+            | MoreOp::StretchHalf
+            | MoreOp::StretchDouble
+            | MoreOp::StretchTo(_)
+            | MoreOp::PitchStep(_)
+            | MoreOp::StretchReset => {
+                let Some((s, _)) = sample() else {
+                    return false;
+                };
+                let size = (s.data.frames(), s.data.sample_rate);
+                return stretch_pick(app.song, r, size, op);
             }
             MoreOp::TempoMatch => {
                 let Some((s, _)) = sample() else {
@@ -3188,6 +3207,15 @@ pub enum MoreOp {
     TempoHalf,
     TempoDouble,
     TempoMatch,
+    /// WL Studio: `Time stretch...` opens its page: the sample's length in steps of a percent, half, double, or to a
+    /// number of beats; its pitch in semitones; and both as recorded.
+    TimeStretch,
+    StretchStep(i8),
+    StretchHalf,
+    StretchDouble,
+    StretchTo(u8),
+    PitchStep(i8),
+    StretchReset,
     /// A Honeydew addition (#162, #206): `Detect key...` opens the sample's key page.
     DetectKey,
 }
@@ -3200,6 +3228,8 @@ enum MorePage {
     Chop,
     /// The sample-tempo page at this BPM.
     Tempo(f64),
+    /// The time and pitch page ([`stretch_items`]), read from the clip.
+    Stretch,
     /// The sample's key page ([`key_items`]).
     Key(Option<key::Estimate>),
 }
@@ -3251,6 +3281,61 @@ fn tempo_items(bpm: f64, tempo: f64) -> Vec<PopupItem<MoreOp>> {
             4,
             format!("Match to {} BPM", transport_bpm_text(tempo)),
         )])
+        .collect()
+}
+
+/// The time and pitch page (WL Studio) of `clip`, in a song of `bar` beats a bar: the sample's length (100 % as it was
+/// recorded) and how many beats it lasts, then its pitch, each over its steps. Every pick keeps the page open.
+fn stretch_items(clip: &Clip, bar: u8) -> Vec<PopupItem<MoreOp>> {
+    let slot = clip.file.sample.as_deref();
+    let (time, pitch) = slot.map_or((1.0, 0.0), |s| (stretch_of(s), s.file.pitch_semitones));
+    // A header a cell at a time, so that the steps under it keep columns of their own width.
+    let header = |row: usize, cells: Vec<String>| {
+        (cells.into_iter().enumerate())
+            .map(|(col, text)| PopupItem::header(col, row, text))
+            .collect::<Vec<_>>()
+    };
+    let ops = |row: usize, ops: Vec<(MoreOp, String)>| {
+        ops.into_iter()
+            .enumerate()
+            .map(move |(col, (op, label))| PopupItem {
+                keep_open: true,
+                ..PopupItem::new(op, col, row, label)
+            })
+    };
+    let steps =
+        |op: fn(i8) -> MoreOp, by: [i8; 4]| by.map(|by| (op(by), format!("{by:+}"))).to_vec();
+    let to = |beats: u8, label: &str| (MoreOp::StretchTo(beats), label.to_owned());
+    let beats = clip.file.source_len_beats;
+    let time = vec![
+        "Time".into(),
+        format!("{:.0} %", time * 100.0),
+        format!("{beats:.2}"),
+        "beats".into(),
+    ];
+    header(0, time)
+        .into_iter()
+        .chain(ops(1, steps(MoreOp::StretchStep, [-10, -1, 1, 10])))
+        .chain(ops(
+            2,
+            vec![
+                (MoreOp::StretchHalf, "Half".into()),
+                (MoreOp::StretchDouble, "Double".into()),
+            ],
+        ))
+        .chain(header(3, vec!["Fit to".into()]))
+        .chain(ops(
+            4,
+            vec![
+                to(1, "1 beat"),
+                to(bar, "1 bar"),
+                to(bar.saturating_mul(2), "2 bars"),
+                to(bar.saturating_mul(4), "4 bars"),
+            ],
+        ))
+        .chain(header(5, vec!["Pitch".into(), format!("{pitch:+.0} st")]))
+        .chain(ops(6, steps(MoreOp::PitchStep, [-12, -1, 1, 12])))
+        .chain(ops(7, vec![(MoreOp::StretchReset, "Reset".into())]))
         .collect()
 }
 
@@ -3350,12 +3435,17 @@ pub fn chop(lane: &mut Lane, id: u32, mut ticks: Vec<u64>) -> Vec<u32> {
 /// content offset scale with the sample, so the clip shows the same audio. Whether the song changed.
 fn match_tempo(song: &mut Song, r: ClipRef, (frames, rate): (usize, u32), bpm: f64) -> bool {
     let tempo = song.tempo_bpm;
-    let Some((slot, before)) =
-        find(song, r).and_then(|c| Some((c.file.sample.as_deref()?, c.file.source_len_beats)))
-    else {
+    let Some(slot) = find(song, r).and_then(|c| c.file.sample.as_deref()) else {
         return false;
     };
     let k = bpm * speed_ratio(slot.params[SPEED]) / (tempo * stretch_of(slot));
+    scale_clip(song, r, (frames, rate), k)
+}
+
+/// Clip `r`'s sample (`frames` long at `rate`) `k` times as long at its pitch ([`stretch_clip`]), what the clip shows
+/// of it scaled along. Whether the song changed.
+fn scale_clip(song: &mut Song, r: ClipRef, (frames, rate): (usize, u32), k: f64) -> bool {
+    let before = find(song, r).map_or(0.0, |c| c.file.source_len_beats);
     if !stretch_clip(song, r, (frames, rate), k) {
         return false;
     }
@@ -3367,6 +3457,42 @@ fn match_tempo(song: &mut Song, r: ClipRef, (frames, rate): (usize, u32), bpm: f
         clip.offset_beats = wrap(clip.offset_beats * f, clip.loop_len_beats);
     }
     true
+}
+
+/// A pick on the time and pitch page ([`stretch_items`]) for clip `r`, its sample `frames` long at `rate`. Whether the
+/// song changed.
+fn stretch_pick(song: &mut Song, r: ClipRef, (frames, rate): (usize, u32), op: MoreOp) -> bool {
+    let tempo = song.tempo_bpm;
+    let Some(slot) = find(song, r).and_then(|c| c.file.sample.as_deref()) else {
+        return false;
+    };
+    let (time, pitch) = (stretch_of(slot), slot.file.pitch_semitones);
+    // The beats the sample lasts now.
+    let beats =
+        time * frames as f64 * tempo / (60.0 * f64::from(rate)) / speed_ratio(slot.params[SPEED]);
+    let [lo, hi] = audio_editor::STRETCH;
+    let to = match op {
+        MoreOp::StretchStep(by) => ((time * 100.0).round() + f64::from(by)) / 100.0,
+        MoreOp::StretchHalf => time / 2.0,
+        MoreOp::StretchDouble => time * 2.0,
+        MoreOp::StretchTo(to) if beats > 0.0 => time * f64::from(to) / beats,
+        MoreOp::StretchReset => 1.0,
+        _ => time,
+    };
+    let to = to.clamp(lo, hi);
+    let mut changed = to != time && scale_clip(song, r, (frames, rate), to / time);
+    let semitones = match op {
+        MoreOp::PitchStep(by) => (pitch + f64::from(by)).clamp(-24.0, 24.0),
+        MoreOp::StretchReset => 0.0,
+        _ => pitch,
+    };
+    if let Some(slot) = find_mut(song, r).and_then(|c| c.file.sample.as_deref_mut())
+        && semitones != pitch
+    {
+        slot.file.pitch_semitones = semitones;
+        changed = true;
+    }
+    changed
 }
 
 /// The `More...` dropdown for the selected clip, one column, with the playhead at song tick `playhead`; `combine`:
@@ -3396,6 +3522,7 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
             .flat_map(|_| {
                 [
                     (MoreOp::ReplaceSample, "Replace sample...", true),
+                    (MoreOp::TimeStretch, "Time stretch...", true),
                     (MoreOp::MatchTempo, "Match tempo...", true),
                     (MoreOp::Chop, "Chop...", true),
                     (MoreOp::DetectKey, "Detect key...", true),
@@ -5697,6 +5824,50 @@ mod tests {
             (clip.file.source_len_beats, clip.visible_len_beats),
             (3.0, 1.5)
         );
+    }
+
+    #[test]
+    fn the_time_stretch_page_sets_the_samples_length_and_pitch_apart() {
+        // 2 s at 120 BPM: 4 beats.
+        let (mut song, _) = three_tracks();
+        song.tempo_bpm = 120.0;
+        let clip = song.channels[2].lanes[0].add_clip(0, 4.0);
+        clip.file.sample = Some(Box::default());
+        clip.file.source_len_beats = 4.0;
+        clip.visible_len_beats = 4.0;
+        let r = ClipRef {
+            channel: 2,
+            lane: 0,
+            id: 1,
+        };
+        let mut pick = |op| {
+            let changed = stretch_pick(&mut song, r, (88_200, 44_100), op);
+            let clip = &song.channels[2].lanes[0].clips[0];
+            let file = &clip.file.sample.as_deref().unwrap().file;
+            let time = (file.stretch_ratio * 100.0).round();
+            let beats = (clip.file.source_len_beats * 100.0).round() / 100.0;
+            assert!((clip.visible_len_beats - clip.file.source_len_beats).abs() < 1e-6);
+            (changed, time, beats, file.pitch_semitones)
+        };
+        assert_eq!(pick(MoreOp::StretchStep(1)), (true, 101.0, 4.04, 0.0));
+        assert_eq!(pick(MoreOp::StretchStep(-10)), (true, 91.0, 3.64, 0.0));
+        assert_eq!(pick(MoreOp::StretchTo(8)), (true, 200.0, 8.0, 0.0));
+        assert_eq!(pick(MoreOp::StretchHalf), (true, 100.0, 4.0, 0.0));
+        assert_eq!(pick(MoreOp::PitchStep(12)), (true, 100.0, 4.0, 12.0));
+        assert_eq!(pick(MoreOp::StretchDouble), (true, 200.0, 8.0, 12.0));
+        assert_eq!(pick(MoreOp::StretchReset), (true, 100.0, 4.0, 0.0));
+        assert_eq!(pick(MoreOp::StretchReset), (false, 100.0, 4.0, 0.0));
+        for _ in 0..5 {
+            pick(MoreOp::StretchDouble);
+        }
+        assert_eq!(pick(MoreOp::StretchDouble), (false, 1000.0, 40.0, 0.0));
+        let items = stretch_items(&song.channels[2].lanes[0].clips[0], 4);
+        let header: Vec<_> = (items.iter())
+            .filter(|i| i.row == 0)
+            .map(|i| &*i.label)
+            .collect();
+        assert_eq!(header, ["Time", "1000 %", "40.00", "beats"]);
+        assert!(items.iter().all(|i| i.is_header() || i.keep_open));
     }
 
     #[test]

@@ -18,9 +18,15 @@ pub mod scan;
 mod window;
 pub use host::*;
 pub mod files;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod unpack;
 
 /// The settings store's key for the scan results.
 pub const CACHE_KEY: &str = "honeydew.pluginCache";
+
+/// The slide ranges a plugin's card offers, semitones: 0 is automatic (the plugin's own way of taking a slide,
+/// `engine::Bend`); any other bends by it, for a plugin whose pitch bend range is set to the same.
+pub const SLIDE_RANGES: [u8; 5] = [0, 2, 12, 24, 48];
 
 /// What a plugin is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

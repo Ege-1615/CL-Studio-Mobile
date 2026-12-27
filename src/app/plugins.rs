@@ -24,6 +24,7 @@ impl HoneydewApp {
             .storage
             .as_deref()
             .and_then(|s| s.get_string(plugins::CACHE_KEY));
+        plugins::set_slide_ranges(self.settings.plugin_slides.clone());
         plugins::start(ctx, cache, &self.settings.plugin_folders);
     }
 
@@ -35,6 +36,9 @@ impl HoneydewApp {
         {
             storage.set_string(plugins::CACHE_KEY, plugins::cache_json());
             self.settings_unflushed = true;
+        }
+        if let Some(ranges) = plugins::take_slide_ranges() {
+            self.settings.plugin_slides = ranges;
         }
         plugins::sync(&self.song);
         if plugins::adopt_params(&mut self.song) {
@@ -76,6 +80,16 @@ impl HoneydewApp {
                 self.add_automation_track(channel, target, tick);
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((name, result)) = plugins::unpack::take() {
+            let lines = self.plugin_unpacked(&name, result);
+            self.navigate(Nav::Open(Overlay::Message {
+                tag: NOTICE_TAG,
+                lines,
+                confirm: None,
+                extra: None,
+            }));
+        }
         let message = |o: &Overlay| matches!(o, Overlay::Message { .. });
         if !self.nav.overlays.iter().any(message) {
             let lines = plugins::take_notices();
@@ -95,5 +109,62 @@ impl HoneydewApp {
         for (path, bytes) in os_plugkit::embed::take_saved() {
             self.files.keep_saved(&path, bytes);
         }
+    }
+
+    /// `Download Plugin` unpacked the setup `name` (WL Studio): where plugins are hosted, its folder is searched from
+    /// now on; the sounds, presets and songs in it that WL Studio opens itself are offered as a picked folder's are,
+    /// where it holds no plugin that runs here. Returns what the message says.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn plugin_unpacked(
+        &mut self,
+        name: &str,
+        result: Result<plugins::unpack::Unpacked, String>,
+    ) -> Vec<String> {
+        let unpacked = match result {
+            Ok(unpacked) => unpacked,
+            Err(err) if name.is_empty() => return vec![err],
+            Err(err) => return vec![name.to_owned(), err],
+        };
+        let (files, found) = (&unpacked.files, plugins::unpack::plugins(&unpacked.files));
+        let count = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+        let folder = unpacked.dir.file_name().unwrap_or_default();
+        let mut lines = vec![format!(
+            "Unpacked {} into \"{}/{}\"",
+            count(files.len(), "file"),
+            plugins::unpack::FOLDER,
+            folder.to_string_lossy()
+        )];
+        let hosted = cfg!(plugin_host) && found > 0;
+        if hosted {
+            if let Some(dir) = unpacked.dir.parent().map(|d| d.display().to_string())
+                && !self.settings.plugin_folders.contains(&dir)
+            {
+                self.settings.plugin_folders.push(dir);
+            }
+            plugins::rescan_folders(&self.settings.plugin_folders, false);
+            lines.push(format!(
+                "{} in it. Once scanned, find the plugin under Add module.",
+                count(found, "plugin file")
+            ));
+            lines.push(
+                "If it doesn't show or asks for a licence, run its setup in Windows, then Rescan."
+                    .into(),
+            );
+        } else if found > 0 {
+            lines.push(
+                "It is a Windows plugin: phones can't run those. It plays in WL Studio on Windows."
+                    .into(),
+            );
+        }
+        if !hosted {
+            let sounds = self.files.offer_folder(&unpacked.dir, files);
+            if sounds > 0 {
+                lines.push(format!(
+                    "{} WL Studio can open itself: import them next.",
+                    count(sounds, "file")
+                ));
+            }
+        }
+        lines
     }
 }

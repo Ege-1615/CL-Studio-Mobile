@@ -147,6 +147,9 @@ pub struct Settings {
     /// Android. Our own key: the older `multithreaded` moves here once, off on Android ([`migrate_keys`]).
     #[serde(rename = "multiCore")]
     pub multi_core: bool,
+    /// `Smooth sound (heavy projects)` (WL Studio's own key): the sound is rendered ahead (`honeydew_audio::ahead`).
+    #[serde(rename = "smoothSound")]
+    pub smooth_sound: bool,
     /// `Play notes that started earlier` (PR #199, a Honeydew deviation, off by default as FL Studio Mobile never
     /// starts a note mid-way): a re-sync (Play, a seek, a loop wrap) starts the notes that cover the playhead.
     #[serde(rename = "playTruncatedNotes")]
@@ -279,6 +282,10 @@ pub struct Settings {
     /// (`plugins::scan::default_folders`). Desktop only.
     #[serde(rename = "pluginFolders")]
     pub plugin_folders: Vec<String>,
+    /// The slide range of each plugin the user gave one, semitones by `format:id` (WL Studio's own key,
+    /// `plugins::SLIDE_RANGES`).
+    #[serde(rename = "pluginSlideRanges")]
+    pub plugin_slides: std::collections::BTreeMap<String, u8>,
     /// The shipped sound release (`sounds/release.txt`) the desktop's missing-sounds question, or Android's download
     /// question (#190), was last shown for (our own key), "" before any: it shows again only for a newer one
     /// (`app/sounds.rs`, `app/updates.rs`). Android's `Remove` sets it too.
@@ -401,6 +408,7 @@ impl Default for Settings {
         Self {
             midi_device: ANY.to_owned(),
             multi_core: false,
+            smooth_sound: false,
             play_truncated_notes: false,
             mcp_enabled: false,
             mcp_port: MCP_DEFAULT_PORT,
@@ -440,6 +448,7 @@ impl Default for Settings {
             song_browser_ordering: Sort::AZ.id(),
             import_notice_accepted: false,
             plugin_folders: Vec::new(),
+            plugin_slides: Default::default(),
             sounds_notice_seen: String::new(),
             automation_value_snap: ValueSnap::default(),
             midi_note_effects: true,
@@ -865,6 +874,7 @@ mod tests {
         Settings {
             midi_device: "Keys 49".into(),
             multi_core: !d.multi_core,
+            smooth_sound: true,
             play_truncated_notes: !d.play_truncated_notes,
             mcp_enabled: !d.mcp_enabled,
             mcp_port: 57999,
@@ -907,6 +917,7 @@ mod tests {
             song_browser_ordering: 2,
             import_notice_accepted: !d.import_notice_accepted,
             plugin_folders: vec!["/plugins".into()],
+            plugin_slides: [("vst2:41".into(), 12)].into(),
             sounds_notice_seen: "0.1.4".into(),
             automation_value_snap: ValueSnap {
                 on: false,
@@ -1228,6 +1239,7 @@ mod tests {
                 "pickerKeys",
                 "playTruncatedNotes",
                 "pluginFolders",
+                "pluginSlideRanges",
                 "preferredKbdSizeCells",
                 "projectVersionSizeLimit",
                 "rackTabPlace",
@@ -1246,6 +1258,7 @@ mod tests {
                 "showTwoRows",
                 "showValueWhileDragging",
                 "showWheels",
+                "smoothSound",
                 "soundModeAndr",
                 "soundsNoticeSeen",
                 "soundsOverMobileData",

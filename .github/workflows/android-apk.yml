@@ -30,7 +30,7 @@ jobs:
               assert found == 1, path
               open(path, "w", encoding="utf-8", newline="").write(text)
           PY
-      - uses: dtolnay/rust-toolchain@1.91.0
+      - uses: dtolnay/rust-toolchain@1.95.0
         with:
           targets: aarch64-linux-android, armv7-linux-androideabi
       - uses: Swatinem/rust-cache@v2
@@ -84,7 +84,7 @@ jobs:
               assert found == 1, path
               open(path, "w", encoding="utf-8", newline="").write(text)
           PY
-      - uses: dtolnay/rust-toolchain@1.91.0
+      - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows
@@ -96,6 +96,21 @@ jobs:
       - run: cargo test --release --locked --lib plugins::window
         env:
           RUSTFLAGS: -Ctarget-feature=+crt-static
+      # `Download Plugin` on setups Inno Setup makes here, and on WL Studio's own files packed by it.
+      - name: Unpack Inno Setup's setups
+        shell: pwsh
+        env:
+          RUSTFLAGS: -Ctarget-feature=+crt-static
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress | Out-Host }
+          Push-Location tests/fixtures/setups/inno
+          & $iscc /Q s.iss; if ($LASTEXITCODE) { throw 'inno' }
+          & $iscc /Q l.iss; if ($LASTEXITCODE) { throw 'locked' }
+          $env:WL_INNO = "$PWD"
+          Pop-Location
+          cargo test --release --locked --lib unpack -- --include-ignored --nocapture
+          if ($LASTEXITCODE) { throw 'unpack' }
       - name: Package
         shell: bash
         run: |

@@ -197,6 +197,8 @@ enum Kind {
     PluginFolders,
     /// The scan's state (the label) and `Rescan`, which scans every plugin file again.
     PluginScan,
+    /// What `Install` takes (the label), or that a setup unpacks, and `Install` (WL Studio).
+    InstallPlugin,
     /// `Forget my plugin folders`: a full-width light button, enabled while there are some.
     ForgetPluginFolders,
     /// `Theme creator`: the label and an `Edit` button, which opens the theme creator ([`SettingsTab::take_creator`]).
@@ -218,6 +220,8 @@ pub enum PluginAction {
     AddFolder,
     /// Scan every plugin file again.
     Rescan,
+    /// Pick a plugin's setup and unpack it.
+    Install,
     /// The user's folders were forgotten: scan again without them.
     Forgot,
 }
@@ -228,6 +232,12 @@ const PLUGIN_ROWS: [Row; 4] = [
     row("Plugin folders", Kind::PluginFolders),
     row("Plugins", Kind::PluginScan),
     row("Forget my plugin folders", Kind::ForgetPluginFolders),
+];
+
+/// `Download Plugin` (WL Studio), before the plugin rows, where the app has a disk ([`SettingsTab::install`]).
+const INSTALL_ROWS: [Row; 2] = [
+    row("Download Plugin:", Kind::Header),
+    row("Setup file", Kind::InstallPlugin),
 ];
 
 /// Honeydew change (#144, #155, #165): the library folder rows, before `Advanced:` on Android
@@ -274,7 +284,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 58] = {
+const ROWS: [Row; 59] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -290,6 +300,14 @@ const ROWS: [Row; 58] = {
         row("Scan Bluetooth MIDI Devices", Scan),
         row("Audio:", Header),
         row("Multi core processing", Toggle(|s| &mut s.multi_core)),
+        row(
+            "Smooth sound (heavy projects)",
+            if cfg!(target_arch = "wasm32") {
+                FixedToggle(false)
+            } else {
+                Toggle(|s| &mut s.smooth_sound)
+            },
+        ),
         row("Audio buffer size", BufferSize),
         row(
             "Enable background audio (iOS Only)",
@@ -452,6 +470,8 @@ pub struct SettingsTab {
     plugin_action: Option<PluginAction>,
     /// The plugin rows show: the app hosts plugins (the desktop). The caller sets it.
     pub plugins: bool,
+    /// Shows [`INSTALL_ROWS`]: the app can unpack a plugin's setup.
+    pub install: bool,
     /// `Screen orientation:` shows: the app can lock the screen's orientation (Android). The caller sets it.
     pub orientation: bool,
     /// `Scaling:`'s slider position (0 = 60 %, 1 = 200 %) while it is held: shown, applied when let go.
@@ -582,11 +602,13 @@ impl SettingsTab {
                         )))
             })
             .collect();
+        let install = if self.install { &INSTALL_ROWS[..] } else { &[] };
         let plugins = if self.plugins { &PLUGIN_ROWS[..] } else { &[] };
         let at = (rows.iter().position(|r| r.label == "Advanced:")).unwrap_or(rows.len());
         let mut rows: Vec<_> = rows[..at]
             .iter()
             .copied()
+            .chain(install.iter())
             .chain(plugins.iter())
             .chain(rows[at..].iter().copied())
             .collect();
@@ -1149,6 +1171,29 @@ impl SettingsTab {
                     self.plugin_action = Some(PluginAction::AddFolder);
                 }
             }
+            Kind::InstallPlugin => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let unpacking = crate::plugins::unpack::running();
+                #[cfg(target_arch = "wasm32")]
+                let unpacking = false;
+                let state = match unpacking {
+                    true => "Unpacking the setup…",
+                    false => "Setup.exe, .msi, .zip or .7z",
+                };
+                let (room, size) = (before(button_rect), FontSize::Pt10.points() as u8);
+                shrink(
+                    ui.painter(),
+                    m,
+                    room,
+                    Align2::LEFT_CENTER,
+                    state,
+                    size,
+                    text,
+                );
+                if light_button(ui, button_rect, "Install", !unpacking) && !unpacking {
+                    self.plugin_action = Some(PluginAction::Install);
+                }
+            }
             Kind::PluginScan => {
                 let state = if crate::plugins::scanning() {
                     "Scanning for plugins…".to_owned()
@@ -1558,6 +1603,7 @@ mod tests {
                 "Scan Bluetooth MIDI Devices",
                 "Audio:",
                 "Multi core processing",
+                "Smooth sound (heavy projects)",
                 "Audio buffer size",
                 "Enable background audio (iOS Only)",
                 "Sound mode:",
@@ -1636,7 +1682,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 17 } else { 16 });
+        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 18 } else { 17 });
         for (label, field) in &toggles {
             let mut s = Settings::default();
             *field(&mut s) = !*field(&mut s);
@@ -1770,7 +1816,7 @@ mod tests {
     impl Rig {
         /// Tall enough to show every row (2 U each) without scrolling.
         fn new() -> Self {
-            Self::with_height(3200.0)
+            Self::with_height(3264.0)
         }
 
         fn with_height(height: f32) -> Self {
@@ -2136,15 +2182,15 @@ mod tests {
             // Three rows in a section, then a dropdown and the next header's toggle: one pitch each.
             let first = centre("Multi core processing");
             assert!(
-                (centre("Audio buffer size") - first - 2.5 * u).abs() < 0.01,
+                (centre("Audio buffer size") - first - 4.5 * u).abs() < 0.01,
                 "{at}"
             );
             assert!(
-                (centre("Enable background audio (iOS Only)") - first - 4.0 * u).abs() < 0.01,
+                (centre("Enable background audio (iOS Only)") - first - 6.0 * u).abs() < 0.01,
                 "{at}"
             );
             assert!(
-                (centre("Sound mode:") - first - 6.0 * u).abs() < 0.01,
+                (centre("Sound mode:") - first - 8.0 * u).abs() < 0.01,
                 "{at}"
             );
             for label in ["Multi core processing", "Sound mode:", "Input device:"] {
@@ -2186,7 +2232,7 @@ mod tests {
             let (u, t) = (m.u(1.0), m.t());
             let column_right = rig.width - 2.0 * u;
             let fills = fills(&rig);
-            assert_eq!(toggles().count(), 21);
+            assert_eq!(toggles().count(), 22);
             for r in toggles() {
                 let at = format!("ppp {ppp} scale {scale}: `{}`", r.label);
                 let control = rig.rect_of(row_id(index(r.label)));

@@ -1637,6 +1637,23 @@ impl Plugin {
 
 // The hosting layer's view of a CLAP instance (the inherent methods above do the work).
 impl os_host::Plugin for Plugin {
+    // WL Studio (vendored addition): a note port that speaks CLAP notes takes the tuning expression; one that takes MIDI
+    // only bends.
+    fn glide(&self) -> os_host::Glide {
+        use os_host::Glide;
+        let ext = unsafe { (*self.plugin).get_extension.map_or(ptr::null(), |g| g(self.plugin, CLAP_EXT_NOTE_PORTS.as_ptr())) };
+        let Some(ports) = (unsafe { (ext as *const clap_plugin_note_ports).as_ref() }) else { return Glide::PerNote };
+        let mut info: clap_sys::ext::note_ports::clap_note_port_info = unsafe { std::mem::zeroed() };
+        if !ports.get.is_some_and(|g| unsafe { g(self.plugin, 0, true, &mut info) }) {
+            return Glide::PerNote;
+        }
+        match info.supported_dialects {
+            d if d & clap_sys::ext::note_ports::CLAP_NOTE_DIALECT_CLAP != 0 => Glide::PerNote,
+            d if d & clap_sys::ext::note_ports::CLAP_NOTE_DIALECT_MIDI != 0 => Glide::Bend,
+            _ => Glide::Notes,
+        }
+    }
+
     fn desc(&self) -> &Descriptor {
         &self.desc
     }

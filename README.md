@@ -53,6 +53,19 @@ The installer isn't signed, so Windows SmartScreen may ask first. WL Studio offe
 740 MB) once. Later versions show up under Main menu > UPDATES. Windows VST2 and VST3 plugins work in the Windows
 version only: Android can't run them.
 
+## New in WL Studio
+
+- **Time stretch:** tap an audio clip, `More...` > `Time stretch...`: its length by percent, half, double or to a number of
+  bars, and its pitch, each without the other.
+- **Smooth sound:** Main menu > SETTINGS > `Smooth sound (heavy projects)` renders the song about a third of a second
+  ahead, so the sound goes on where the screen stutters. Notes you play over a running song sound later by that much; it
+  steps aside while you record.
+- **Slides in plugins:** slide notes glide in VST3, VST2 and CLAP instruments. The plugin card's `Slide` button sets the range:
+  give the plugin the same pitch bend range for glides without a break.
+- **Download Plugin:** Main menu > SETTINGS > `Download Plugin` > `Install` unpacks a plugin's setup (Inno Setup, NSIS, `.msi`,
+  `.zip`, `.7z`) into the user folder's `Plugins`. On Windows its plugins are then listed. A phone can't run them, but the
+  sounds, presets and MIDI files in the setup can be imported.
+
 ---
 
 ## Opening and saving projects

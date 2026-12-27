@@ -7,7 +7,7 @@
 //! instance, and an instance is destroyed on the app thread once no engine holds it.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 #[cfg(plugin_host)]
 use std::sync::mpsc;
@@ -76,6 +76,8 @@ fn builtin_entries() -> Vec<Entry> {
 /// A plugin module's instance.
 struct Hosted {
     plugin: SharedPlugin,
+    /// `format:id`.
+    uid: String,
     /// The plugin's param ids, in its list order: module param `1 + i` is `ids[i]`.
     ids: Vec<u32>,
     params: Arc<ParamShared>,
@@ -118,6 +120,9 @@ struct Host {
     /// Modules whose plugin is missing or did not start, and why; tried again after a song load or a rescan.
     failed: HashMap<(i32, i32), String>,
     notices: BTreeSet<String>,
+    /// The slide range the user gave each plugin, by `format:id` ([`super::SLIDE_RANGES`]).
+    slides: BTreeMap<String, u8>,
+    slides_changed: bool,
     rate: u32,
     rendering: bool,
     #[cfg(plugin_host)]
@@ -357,15 +362,17 @@ pub fn instantiate(channel_id: i32, instance_id: i32, uid: &str) -> Result<Modul
             state: state.clone(),
             params: infos,
         }));
+        let params = host.shared(uid, &values);
         host.live.insert(
             (channel_id, instance_id),
             Hosted {
-                params: Arc::new(ParamShared::new(&values)),
+                params,
                 plugin,
                 ids,
                 song_values: values,
                 window: None,
                 embedded: None,
+                uid: uid.to_owned(),
                 name: desc.name,
                 stopped: false,
                 editor_failed: None,
@@ -386,6 +393,37 @@ pub fn add(rack: &mut Rack, channel_id: i32, uid: &str, index: usize) -> Result<
     let index = rack.index_of(id).expect("just added");
     rack.modules[index] = module;
     Ok(id)
+}
+
+/// The slide ranges the user gave plugins, by `format:id`, as the settings keep them.
+pub fn set_slide_ranges(ranges: BTreeMap<String, u8>) {
+    with(|host| host.slides = ranges);
+}
+
+/// Those ranges, once after the user changed one ([`set_slide_range`]), for the settings.
+pub fn take_slide_ranges() -> Option<BTreeMap<String, u8>> {
+    with(|host| std::mem::take(&mut host.slides_changed).then(|| host.slides.clone()))
+}
+
+/// Plugin `uid`'s slide range, semitones (0: automatic).
+pub fn slide_range(uid: &str) -> u8 {
+    with(|host| host.slides.get(uid).copied().unwrap_or(0))
+}
+
+/// Gives plugin `uid` the slide range `semitones` in every module that plays it.
+pub fn set_slide_range(uid: &str, semitones: u8) {
+    with(|host| {
+        match semitones {
+            0 => host.slides.remove(uid),
+            _ => host.slides.insert(uid.to_owned(), semitones),
+        };
+        host.slides_changed = true;
+        for hosted in host.live.values().chain(host.parked.values()) {
+            if hosted.uid == uid {
+                hosted.params.set_slide_range(semitones);
+            }
+        }
+    });
 }
 
 /// Creates plugin `desc` of `file`, restores `state`, activates it at `rate`.
@@ -437,6 +475,13 @@ fn param_list(plugin: &SharedPlugin) -> (Vec<u32>, Vec<PluginParam>, Vec<f32>) {
 }
 
 impl Host {
+    /// What the engines share of an instance of plugin `uid` whose params are `values`.
+    fn shared(&self, uid: &str, values: &[f32]) -> Arc<ParamShared> {
+        let shared = ParamShared::new(values);
+        shared.set_slide_range(self.slides.get(uid).copied().unwrap_or(0));
+        Arc::new(shared)
+    }
+
     #[cfg(plugin_host)]
     fn set_cache(&mut self, cache: Cache) {
         let mut files: HashMap<(String, String), Arc<FileLib>> = HashMap::new();
@@ -537,7 +582,7 @@ impl Host {
         let plugin = start_instance(&file, &desc, Some(state), self.rate_or_start())?;
         let (ids, _, values) = param_list(&plugin);
         let saved = saved_params(module);
-        let shared = Arc::new(ParamShared::new(&values));
+        let shared = self.shared(&desc.uid(), &values);
         if let Ok(mut p) = plugin.lock() {
             for (i, id) in ids.iter().enumerate() {
                 if let Some(&v) = saved.get(id).filter(|&&v| v != values[i]) {
@@ -555,6 +600,7 @@ impl Host {
             window: None,
             embedded: None,
             origin: plugin_ref.state.clone(),
+            uid: desc.uid(),
             name: desc.name,
             stopped: false,
             editor_failed: None,
@@ -1115,7 +1161,7 @@ fn engine_instance(
         let entry = host.find(plugin_ref)?;
         let plugin = start_instance(&entry.file, &entry.desc, Some(state), rate).ok()?;
         let (ids, _, values) = param_list(&plugin);
-        let shared = Arc::new(ParamShared::new(&values));
+        let shared = host.shared(&plugin_ref.uid(), &values);
         if let Ok(mut p) = plugin.lock() {
             p.set_offline(true);
             for (i, (&id, &v)) in ids.iter().zip(module.params.iter().skip(1)).enumerate() {

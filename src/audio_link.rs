@@ -660,6 +660,28 @@ impl AudioLink {
         }
     }
 
+    /// WL Studio: renders the sound ahead of the device, or no more ([`honeydew_audio::ahead`]), reopening the running
+    /// output, the transport kept.
+    pub fn set_smooth_sound(&mut self, song: &Song, on: bool) {
+        if honeydew_audio::ahead::on() == on {
+            return;
+        }
+        honeydew_audio::ahead::set(on);
+        let mode = self.buffer_mode();
+        let Some(sink) = &mut self.sink else { return };
+        self.seeking = None;
+        let reopened = sink.reopen(song, &self.samples, self.input.as_ref(), mode);
+        if let Err(err) = &reopened {
+            warn(&format!(
+                "could not change how the sound is rendered: {err}"
+            ));
+        }
+        self.stream_failed = reopened.is_err();
+        if reopened.is_ok() {
+            self.requested_rate = Some(song.sample_rate);
+        }
+    }
+
     /// Records the preference before the first stream exists; an active stream is changed by [`Self::set_low_latency`].
     pub fn set_low_latency_preference(&mut self, low_latency: u8) {
         self.low_latency = low_latency;

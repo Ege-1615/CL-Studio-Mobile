@@ -156,6 +156,18 @@ pub trait Library: Send + Sync {
     fn create(self: Arc<Self>, id: &str) -> Result<SharedPlugin, String>;
 }
 
+// WL Studio (vendored addition).
+/// How a plugin takes a glide of its sounding notes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Glide {
+    /// A tuning per note (`Instrument::tune`): CLAP's and VST 3's tuning note expression.
+    PerNote,
+    /// MIDI pitch bend of the whole instance (`Instrument::midi`), over the plugin's own bend range.
+    Bend,
+    /// Neither.
+    Notes,
+}
+
 /// The parameter of a built-in Lemon instrument that takes a note's mod X as per-note modulation (`use_note_levels`).
 pub const NOTE_MOD_X: &str = "Filter frequency (modulation X)";
 /// The same for a note's mod Y.
@@ -202,6 +214,12 @@ pub trait Plugin: Instrument + HostedEffect + Send {
     /// `HostedEffect::process_fx_keyed` feeds.
     fn sidechain(&self) -> bool {
         false
+    }
+
+    // WL Studio (vendored addition): how it takes a slide note.
+    /// How the plugin takes a glide (UI thread): see [`Glide`].
+    fn glide(&self) -> Glide {
+        Glide::PerNote
     }
 
     /// Sends each note's sample start (`Instrument::note_on_from`) as per-note modulation of the parameter named
