@@ -55,11 +55,20 @@ version only: Android can't run them.
 
 ## New in WL Studio
 
+<p align="center"><img src="assets/screenshots/wl-studio-pc.webp" width="100%" alt="The PC interface: toolbar, browser, playlist, and the piano roll, the mixer and the Channel Rack in windows"></p>
+
 - **Time stretch:** tap an audio clip, `More...` > `Time stretch...`: its length by percent, half, double or to a number of
   bars, and its pitch, each without the other.
-- **Smooth sound:** Main menu > SETTINGS > `Smooth sound (heavy projects)` renders the song about a third of a second
-  ahead, so the sound goes on where the screen stutters. Notes you play over a running song sound later by that much; it
-  steps aside while you record.
+- **Two interfaces:** Main menu > SETTINGS > `Interface:` picks `Mobile` (the one so far, unchanged) or `PC`: a toolbar with
+  menus, a file browser, and the playlist with the Channel Rack, the mixer and the piano roll in windows you move, size and
+  close.
+- **Turkish and Spanish:** SETTINGS > the language list has Türkçe and Español. Some screens still show English words.
+- **Only this clip's notes:** the piano roll no longer shows other clips' notes behind yours. SETTINGS >
+  `Show notes of other clips` brings them back.
+- **Delete asks first:** where deleting a clip would leave its channel empty, nothing goes until you answer, and `Keep` keeps it.
+- **Smooth sound:** Main menu > SETTINGS > `Smooth sound (heavy projects)` renders the song up to half a second or more
+  ahead on every processor core, waits for busy plugins and rests silent ones, so the sound goes on where the screen
+  stutters. Notes you play over a running song sound later by that much; it steps aside while you record.
 - **Slides in plugins:** slide notes glide in VST3, VST2 and CLAP instruments. The plugin card's `Slide` button sets the range:
   give the plugin the same pitch bend range for glides without a break.
 - **Download Plugin:** Main menu > SETTINGS > `Download Plugin` > `Install` unpacks a plugin's setup (Inno Setup, NSIS, `.msi`,

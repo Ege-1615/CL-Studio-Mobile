@@ -1,0 +1,446 @@
+Advanced:|Gelişmiş:|Avanzado:
+Animation:|Animasyon:|Animación:
+Application:|Uygulama:|Aplicación:
+Audio buffer size|Ses tamponu boyutu|Tamaño del búfer de audio
+Audio input:|Ses girişi:|Entrada de audio:
+Audio:|Ses:|Audio:
+Authentication token|Kimlik doğrulama anahtarı|Token de autenticación
+Auto|Otomatik|Automático
+Back|Geri|Atrás
+CONTROL|KONTROL|CONTROL
+Cancel|İptal|Cancelar
+Close|Kapat|Cerrar
+Cloud backup:|Bulut yedekleme:|Copia en la nube:
+Continuous scrolling during playback|Çalarken sürekli kaydır|Desplazamiento continuo al reproducir
+Copy|Kopyala|Copiar
+Cut|Kes|Cortar
+Delete|Sil|Eliminar
+Done|Tamam|Listo
+Download Plugin:|Plugin İndir:|Descargar plugin:
+Duplicate|Çoğalt|Duplicar
+Edit|Düzenle|Editar
+Enable MCP control|MCP denetimini aç|Activar control MCP
+Enable audio recording latency compensation|Kayıtta gecikmeyi telafi et|Compensar la latencia al grabar
+Enable background audio (iOS Only)|Arka planda ses (yalnızca iOS)|Audio en segundo plano (solo iOS)
+Enable count-in when recording|Kayıttan önce geri sayım|Cuenta atrás al grabar
+Show notes of other clips|Diğer kliplerin notalarını göster|Mostrar notas de otros clips
+Enable multitrack recording|Çok kanallı kayıt|Grabación multipista
+Enable sharing files with nearby devices|Yakındaki cihazlarla dosya paylaş|Compartir archivos con dispositivos cercanos
+Export|Dışa aktar|Exportar
+Full|Tam|Completa
+Help|Yardım|Ayuda
+Import|İçe aktar|Importar
+Import folder|Klasör içe aktar|Importar carpeta
+Import file|Dosya içe aktar|Importar archivo
+Input device:|Giriş aygıtı:|Dispositivo de entrada:
+Input gain|Giriş kazancı|Ganancia de entrada
+Install|Kur|Instalar
+Install sound library…|Ses kütüphanesini kur…|Instalar biblioteca de sonidos…
+Interface:|Arayüz:|Interfaz:
+Mobile|Mobil|Móvil
+Keyboard in pickers|Seçicilerde klavye|Teclado en los selectores
+Landscape|Yatay|Horizontal
+Language:|Dil:|Idioma:
+MIDI driver:|MIDI sürücüsü:|Controlador MIDI:
+Metronome level|Metronom seviyesi|Nivel del metrónomo
+Metronome when recording|Kayıtta metronom|Metrónomo al grabar
+Minimal|En az|Mínima
+Multi core processing|Çok çekirdekli işlem|Procesamiento multinúcleo
+Mute|Sustur|Silenciar
+New|Yeni|Nuevo
+No|Hayır|No
+OK|Tamam|Aceptar
+Open|Aç|Abrir
+Open folder|Klasörü aç|Abrir carpeta
+Original content folder|Orijinal içerik klasörü|Carpeta de contenido original
+Original content:|Orijinal içerik:|Contenido original:
+PROJECT|PROJE|PROYECTO
+Paste|Yapıştır|Pegar
+Play notes that started earlier|Önceden başlamış notaları çal|Tocar notas ya empezadas
+Port|Port|Puerto
+Portrait|Dikey|Vertical
+Project version size limit:|Proje sürümleri boyut sınırı:|Límite de versiones del proyecto:
+Quantize|Hizala|Cuantizar
+REC|KAYIT|GRABAR
+REWIND|BAŞA SAR|REBOBINAR
+Recording:|Kayıt:|Grabación:
+Redo|Yinele|Rehacer
+Reduced|Azaltılmış|Reducida
+Rename|Yeniden adlandır|Renombrar
+Reset|Sıfırla|Restablecer
+Restore default settings|Varsayılan ayarlara dön|Restablecer ajustes
+Restore demo songs|Demo şarkıları geri yükle|Restaurar canciones demo
+SETTINGS|AYARLAR|AJUSTES
+SONGS|ŞARKILAR|CANCIONES
+Sample memory limit:|Sample bellek sınırı:|Límite de memoria de samples:
+Save|Kaydet|Guardar
+Scale is currently limited to|Ölçek şu an sınırlı:|Escala limitada ahora a
+Scaling:|Ölçek:|Escala:
+Scan Bluetooth MIDI Devices|Bluetooth MIDI aygıtlarını tara|Buscar dispositivos MIDI Bluetooth
+Screen orientation:|Ekran yönü:|Orientación de pantalla:
+Search|Ara|Buscar
+Select|Seç|Seleccionar
+Select all|Tümünü seç|Seleccionar todo
+Select All|Tümünü seç|Seleccionar todo
+Set middle C to C4|Orta Do'yu C4 yap|Do central como C4
+Share logs|Günlükleri paylaş|Compartir registros
+Show CPU and RAM meters|CPU ve RAM göstergeleri|Mostrar medidores de CPU y RAM
+Show hidden tracks|Gizli kanalları göster|Mostrar pistas ocultas
+Show key names on keyboard and piano roll|Tuş adlarını göster|Mostrar nombres de teclas
+Show performance overlay|Performans bilgisini göster|Mostrar rendimiento
+Show range labels on keyboard|Klavyede oktav etiketleri|Mostrar octavas en el teclado
+Show value while dragging|Sürüklerken değeri göster|Mostrar valor al arrastrar
+Smooth sound (heavy projects)|Takılmayan ses (ağır projeler)|Sonido fluido (proyectos pesados)
+Solo|Solo|Solo
+Songs|Şarkılar|Canciones
+Sort|Sırala|Ordenar
+Sound credits|Ses kaynakları|Créditos de sonido
+Sound library|Ses kütüphanesi|Biblioteca de sonidos
+Sound mode:|Ses modu:|Modo de sonido:
+Split|Böl|Dividir
+Status|Durum|Estado
+Sync automatically|Otomatik eşitle|Sincronizar automáticamente
+Sync only when connected to WiFi|Yalnızca Wi-Fi'da eşitle|Sincronizar solo con WiFi
+THEME CREATOR|TEMA OLUŞTURUCU|CREADOR DE TEMAS
+Theme creator|Tema oluşturucu|Creador de temas
+Theme:|Tema:|Tema:
+Time stretch...|Süreyi uzat...|Estirar tiempo...
+UPDATES|GÜNCELLEMELER|ACTUALIZAR
+Undo|Geri al|Deshacer
+User folder|Kullanıcı klasörü|Carpeta de usuario
+User folder:|Kullanıcı klasörü:|Carpeta de usuario:
+User interface:|Kullanıcı arayüzü:|Interfaz de usuario:
+Yes|Evet|Sí
+You are not signed in|Giriş yapmadın|No has iniciado sesión
+Default|Varsayılan|Predeterminado
+Off|Kapalı|Desactivado
+On|Açık|Activado
+Add folder|Klasör ekle|Añadir carpeta
+Allow access|İzin ver|Permitir acceso
+Calibrate|Ayarla|Calibrar
+Download|İndir|Descargar
+Remove|Kaldır|Quitar
+Rescan|Yeniden tara|Reescanear
+Generate|Oluştur|Generar
+Sign In|Giriş yap|Iniciar sesión
+Plugins|Plugin'ler|Plugins
+Plugins (VST3, VST2, CLAP):|Plugin'ler (VST3, VST2, CLAP):|Plugins (VST3, VST2, CLAP):
+Plugin folders|Plugin klasörleri|Carpetas de plugins
+Forget my plugin folders|Plugin klasörlerimi unut|Olvidar mis carpetas de plugins
+Library folders|Kütüphane klasörleri|Carpetas de biblioteca
+Library folders:|Kütüphane klasörleri:|Carpetas de biblioteca:
+Remove a library folder|Kütüphane klasörü kaldır|Quitar una carpeta
+Remove from the library|Kütüphaneden kaldır|Quitar de la biblioteca
+Open user folder|Kullanıcı klasörünü aç|Abrir carpeta de usuario
+Not available|Kullanılamıyor|No disponible
+Needs All files access|Tüm dosyalara erişim gerekli|Requiere acceso a todos los archivos
+Folders anywhere on the phone|Telefondaki herhangi bir klasör|Carpetas de todo el teléfono
+Scanning for plugins…|Plugin'ler taranıyor…|Buscando plugins…
+Unpacking the setup…|Kurulum açılıyor…|Extrayendo el instalador…
+Setup file|Kurulum dosyası|Archivo de instalación
+Setup.exe, .msi, .zip or .7z|Setup.exe, .msi, .zip veya .7z|Setup.exe, .msi, .zip o .7z
+Are you sure you want to restore default settings?|Varsayılan ayarlara dönülsün mü?|¿Restablecer los ajustes?
+Warning|Uyarı|Aviso
+Standard|Standart|Estándar
+Clip only|Yalnızca klip|Solo el clip
+Clips only|Yalnızca klipler|Solo los clips
+With channel|Kanalla birlikte|Con el canal
+With lane|Satırla birlikte|Con la pista
+Keep|Kalsın|Conservar
+Keep both|İkisi de kalsın|Conservar ambos
+Replace|Değiştir|Reemplazar
+Replace files|Dosyaları değiştir|Reemplazar archivos
+Discard changes|Değişiklikleri at|Descartar
+Not now|Şimdi değil|Ahora no
+Exit|Çık|Salir
+Delete the clip?|Klip silinsin mi?|¿Eliminar el clip?
+Delete the {} clips?|{} klip silinsin mi?|¿Eliminar los {} clips?
+This leaves {} empty.|Bundan sonra {} boş kalır.|Esto deja vacío: {}.
+Delete this track and its clips?|Bu satır ve klipleri silinsin mi?|¿Eliminar esta pista y sus clips?
+Delete channel? This action cannot be undone.|Kanal silinsin mi? Bu işlem geri alınamaz.|¿Eliminar el canal? No se puede deshacer.
+Delete automation?|Otomasyon silinsin mi?|¿Eliminar la automatización?
+Replace the sample in {} clip?|{} klipteki sample değişsin mi?|¿Reemplazar el sample en {} clip?
+Replace the sample in {} clips?|{} klipteki sample değişsin mi?|¿Reemplazar el sample en {} clips?
+Import {} files?|{} dosya içe aktarılsın mı?|¿Importar {} archivos?
+You have unsaved changes. Please choose an option before proceeding.|Kaydedilmemiş değişiklikler var. Devam etmeden önce seç.|Hay cambios sin guardar. Elige una opción.
+The file already exists|Dosya zaten var|El archivo ya existe
+Failed to load project file|Proje dosyası yüklenemedi|No se pudo cargar el proyecto
+Failed to open project file|Proje dosyası açılamadı|No se pudo abrir el proyecto
+Failed to read project file|Proje dosyası okunamadı|No se pudo leer el proyecto
+Failed to save project|Proje kaydedilemedi|No se pudo guardar el proyecto
+Failed to save file|Dosya kaydedilemedi|No se pudo guardar el archivo
+Import failed|İçe aktarma başarısız|Error al importar
+Some audio files were missing|Bazı ses dosyaları eksik|Faltan algunos archivos de audio
+Do you want to continue loading this project anyway?|Proje yine de yüklensin mi?|¿Cargar el proyecto de todos modos?
+The project was loaded successfully, but some elements may be missing.|Proje yüklendi ama bazı öğeler eksik olabilir.|Proyecto cargado, pero pueden faltar elementos.
+The microphone could not be opened.|Mikrofon açılamadı.|No se pudo abrir el micrófono.
+The recording was interrupted.|Kayıt kesildi.|La grabación se interrumpió.
+What was recorded so far is kept.|Buraya kadarki kayıt saklandı.|Se conserva lo grabado.
+Unpacked {} into {}|{} şuraya açıldı: {}|{} extraídos en {}
+If it doesn't show or asks for a licence, run its setup in Windows, then Rescan.|Görünmezse veya lisans isterse kurulumu Windows'ta çalıştır, sonra Yeniden tara.|Si no aparece o pide licencia, ejecuta su instalador en Windows y reescanea.
+It is a Windows plugin: phones can't run those. It plays in WL Studio on Windows.|Bu bir Windows plugin'i: telefonda çalışmaz, Windows'taki WL Studio'da çalışır.|Es un plugin de Windows: no funciona en móviles, sí en WL Studio para Windows.
+Saved!|Kaydedildi!|¡Guardado!
+Copied|Kopyalandı|Copiado
+Successfully imported|İçe aktarıldı|Importado
+Importing...|İçe aktarılıyor...|Importando...
+Processing...|İşleniyor...|Procesando...
+LOADING...|YÜKLENİYOR...|CARGANDO...
+Rendering|İşleniyor|Renderizando
+Render complete|Dışa aktarma bitti|Exportación completa
+More...|Diğer...|Más...
+Slice|Dilimle|Cortar aquí
+Combine|Birleştir|Combinar
+Unmute|Sesi aç|Activar sonido
+Unlink loop|Döngüyü çöz|Desvincular bucle
+Replace sample...|Sample değiştir...|Reemplazar sample...
+Match tempo...|Tempoya uydur...|Ajustar al tempo...
+Chop...|Parçala...|Trocear...
+Detect key...|Tonu bul...|Detectar tonalidad...
+Detect key|Tonu bul|Detectar tonalidad
+Snap|Hizala|Ajustar
+New Clip|Yeni klip|Clip nuevo
+Half|Yarı|Mitad
+Double|İki kat|Doble
+Time|Süre|Tiempo
+beats|vuruş|pulsos
+Pitch|Perde|Tono
+Fit to|Sığdır|Ajustar a
+1 beat|1 vuruş|1 pulso
+1 bar|1 ölçü|1 compás
+2 bars|2 ölçü|2 compases
+4 bars|4 ölçü|4 compases
+Every|Her|Cada
+At|Şurada|En
+Transients|Vuruş başları|Transitorios
+Grid|Izgara|Cuadrícula
+Bar|Ölçü|Compás
+Beat|Vuruş|Pulso
+Step|Adım|Paso
+Value|Değer|Valor
+Edit value|Değeri düzenle|Editar valor
+Set shape|Şekil seç|Elegir forma
+Linear|Doğrusal|Lineal
+Smooth|Yumuşak|Suave
+Square|Kare|Cuadrada
+Stairs|Basamak|Escalones
+Add MIDI CC track…|MIDI CC satırı ekle…|Añadir pista MIDI CC…
+Add Pitch Bend track|Pitch Bend satırı ekle|Añadir pista de Pitch Bend
+Add automation track|Otomasyon satırı ekle|Añadir automatización
+Fine tune control|İnce ayar|Ajuste fino
+Link to MIDI CC|MIDI CC'ye bağla|Vincular a MIDI CC
+Link to Mod Wheel|Mod tekerine bağla|Vincular a rueda Mod
+Link to recent control|Son kontrole bağla|Vincular al último control
+Unlink from MIDI CC|MIDI CC bağını kaldır|Desvincular de MIDI CC
+Drop to import files|İçe aktarmak için bırak|Suelta para importar
+Graph editor|Grafik düzenleyici|Editor gráfico
+Chords|Akorlar|Acordes
+Keyboard|Klavye|Teclado
+Load|Yükle|Cargar
+Major|Majör|Mayor
+Minor|Minör|Menor
+Octave|Oktav|Octava
+Scale|Gam|Escala
+Project Key|Proje tonu|Tonalidad del proyecto
+Project Scale|Proje gamı|Escala del proyecto
+Velocity|Vuruş gücü|Velocidad
+Pitch and mod wheels|Perde ve mod tekerleri|Ruedas de tono y mod
+Two keyboard rows|Çift sıra klavye|Dos filas de teclado
+Open Editor|Düzenleyiciyi aç|Abrir editor
+Close Editor|Düzenleyiciyi kapat|Cerrar editor
+Create folder|Klasör oluştur|Crear carpeta
+Delete permanently|Kalıcı olarak sil|Eliminar definitivamente
+Send to playlist|Playlist'e gönder|Enviar a la playlist
+Unzip|Zip'i aç|Descomprimir
+Move|Taşı|Mover
+Clone|Kopyala|Clonar
+Recent|Son açılanlar|Recientes
+Templates|Şablonlar|Plantillas
+Empty|Boş|Vacío
+User manual|Kullanım kılavuzu|Manual de usuario
+Report a problem|Sorun bildir|Informar de un problema
+What's new|Yenilikler|Novedades
+Project info:|Proje bilgisi:|Datos del proyecto:
+Title:|Başlık:|Título:
+Author:|Sanatçı:|Autor:
+Album:|Albüm:|Álbum:
+Genre:|Tür:|Género:
+Year:|Yıl:|Año:
+Comment:|Açıklama:|Comentario:
+Online link:|Bağlantı:|Enlace:
+Metadata:|Bilgiler:|Metadatos:
+Performance:|Performans:|Rendimiento:
+Project Length:|Proje uzunluğu:|Duración:
+Project last saved on:|Son kayıt:|Guardado por última vez:
+Project started on:|Başlangıç:|Iniciado el:
+Time spent on project:|Harcanan süre:|Tiempo dedicado:
+Samplerate:|Örnekleme hızı:|Frecuencia:
+Tempo:|Tempo:|Tempo:
+Click to edit|Düzenlemek için tıkla|Pulsa para editar
+View project versions|Proje sürümlerini gör|Ver versiones del proyecto
+Write tags on export|Dışa aktarırken etiket yaz|Escribir etiquetas al exportar
+Quick Render|Hızlı dışa aktar|Render rápido
+Save New|Yeni kaydet|Guardar nuevo
+Save As|Farklı kaydet|Guardar como
+Hide|Gizle|Ocultar
+Hidden|Gizli|Oculto
+Show|Göster|Mostrar
+Check for updates automatically|Güncellemeleri otomatik denetle|Buscar actualizaciones automáticamente
+Check now|Şimdi denetle|Buscar ahora
+Checking for updates...|Güncelleme aranıyor...|Buscando actualizaciones...
+Download sound library|Ses kütüphanesini indir|Descargar biblioteca de sonidos
+Download sounds over mobile data|Sesleri mobil veriyle indir|Descargar sonidos con datos móviles
+Release page|Sürüm sayfası|Página de la versión
+Sound library:|Ses kütüphanesi:|Biblioteca de sonidos:
+This is the latest version.|En güncel sürüm bu.|Es la última versión.
+Not checked yet.|Henüz denetlenmedi.|Aún sin comprobar.
+Accent|Vurgu|Acento
+Background|Arka plan|Fondo
+Text|Yazı|Texto
+Theme name|Tema adı|Nombre del tema
+Custom|Özel|Personalizado
+Load themes|Temaları yükle|Cargar temas
+BPM|BPM|BPM
+GENERATE|OLUŞTUR|GENERAR
+SOLO CLIP|KLİP SOLO|CLIP SOLO
+Solo clip|Klip solo|Clip solo
+Play|Çal|Reproducir
+Stop|Durdur|Detener
+Record|Kaydet|Grabar
+Arm recording|Kaydı hazırla|Armar grabación
+Rewind|Başa sar|Rebobinar
+Tempo|Tempo|Tempo
+Main menu|Ana menü|Menú principal
+Main mixer|Mikser|Mezclador
+Channel rack|Kanal rafı|Rack de canales
+Keyboard settings|Klavye ayarları|Ajustes del teclado
+Hide keyboard panel|Klavyeyi gizle|Ocultar teclado
+Show keyboard panel|Klavyeyi göster|Mostrar teclado
+Recent control|Son kontrol|Último control
+Close/Resize editor|Düzenleyiciyi kapat/boyutlandır|Cerrar/redimensionar editor
+Unsolo All|Soloları kapat|Quitar solos
+Modules|Modüller|Módulos
+Category|Kategori|Categoría
+Instrument|Enstrüman|Instrumento
+Instruments|Enstrümanlar|Instrumentos
+Effects|Efektler|Efectos
+Drums|Davul|Batería
+Channel:|Kanal:|Canal:
+Synth:|Synth:|Sintetizador:
+Plugins:|Plugin'ler:|Plugins:
+Humanize|İnsanlaştır|Humanizar
+Randomize|Rastgele|Aleatorio
+Apply|Uygula|Aplicar
+Length|Uzunluk|Duración
+Legato|Legato|Legato
+Toggle Slide|Slide aç/kapat|Alternar slide
+Transpose by...|Şu kadar kaydır...|Transportar...
+Slice...|Dilimle...|Cortar...
+Melody|Melodi|Melodía
+Preset|Preset|Preset
+Random|Rastgele|Aleatorio
+Clear|Temizle|Limpiar
+Copy to playhead|Oynatma çizgisine kopyala|Copiar al cursor
+Move to playhead|Oynatma çizgisine taşı|Mover al cursor
+Insert space|Boşluk ekle|Insertar espacio
+Delete space|Boşluğu sil|Eliminar espacio
+Insert silence|Sessizlik ekle|Insertar silencio
+Deselect|Seçimi kaldır|Deseleccionar
+Fade In|Açılış|Fundido de entrada
+Fade Out|Kapanış|Fundido de salida
+Normalize|Normalleştir|Normalizar
+Trim selection|Seçimi kırp|Recortar selección
+Guess Scale...|Gamı tahmin et...|Adivinar escala...
+Snap to Scale|Gama hizala|Ajustar a la escala
+Load sample|Sample yükle|Cargar sample
+Load Sample|Sample yükle|Cargar sample
+File Name|Dosya adı|Nombre de archivo
+Full song|Tüm şarkı|Canción completa
+Selection|Seçim|Selección
+Range|Aralık|Rango
+Render|Dışa aktar|Renderizar
+Sample rate|Örnekleme hızı|Frecuencia de muestreo
+Send|Gönder|Enviar
+Tail|Kuyruk|Cola
+Cut remainder|Kalanı kes|Cortar resto
+Leave remainder|Kalanı bırak|Dejar resto
+Wrap remainder|Kalanı başa sar|Envolver resto
+Enable master FX|Master efektleri açık|Activar FX del máster
+High quality|Yüksek kalite|Alta calidad
+Normalize level|Seviyeyi normalleştir|Normalizar nivel
+Split mixer tracks|Mikser kanallarını ayır|Separar pistas del mezclador
+Trim initial silence|Baştaki sessizliği kırp|Recortar silencio inicial
+Apply note effects|Nota efektlerini uygula|Aplicar efectos de nota
+Project|Proje|Proyecto
+Project Archive|Proje arşivi|Archivo del proyecto
+MIDI Sequence|MIDI dizisi|Secuencia MIDI
+Section…|Bölüm…|Sección…
+New Song|Yeni şarkı|Canción nueva
+Time division:|Zaman bölmesi:|División:
+Time signature:|Ölçü birimi:|Compás:
+Metronome|Metronom|Metrónomo
+TAP|VUR|TAP
+Fill every step|Her adımı doldur|Llenar cada paso
+Fill each 2 step|2 adımda bir doldur|Llenar cada 2 pasos
+Fill each 4 step|4 adımda bir doldur|Llenar cada 4 pasos
+Rotate left|Sola kaydır|Rotar a la izquierda
+Rotate right|Sağa kaydır|Rotar a la derecha
+Set MIDI Note|MIDI notası ata|Asignar nota MIDI
+Reset MIDI Note|MIDI notasını sıfırla|Restablecer nota MIDI
+Set Name|Ad ver|Poner nombre
+Add Track|Satır ekle|Añadir pista
+Add Notes Track|Nota satırı ekle|Añadir pista de notas
+Add StepSeq Track|Adım satırı ekle|Añadir pista de pasos
+Burn Notes to Track|Notaları satıra yaz|Volcar notas a pista
+Channel Settings|Kanal ayarları|Ajustes del canal
+Channel Color|Kanal rengi|Color del canal
+Channel Name|Kanal adı|Nombre del canal
+Enter Channel Name|Kanal adını yaz|Escribe el nombre
+Clone Channel|Kanalı kopyala|Clonar canal
+Insert Channel|Kanal ekle|Insertar canal
+Delete Channel|Kanalı sil|Eliminar canal
+Delete Track|Satırı sil|Eliminar pista
+Collapse|Daralt|Contraer
+Collapse all|Tümünü daralt|Contraer todo
+Expand|Genişlet|Expandir
+Expand all|Tümünü genişlet|Expandir todo
+Hide track|Satırı gizle|Ocultar pista
+Hide tracks|Satırları gizle|Ocultar pistas
+Show track|Satırı göster|Mostrar pista
+Show Tracks|Satırları göster|Mostrar pistas
+Import MIDI Tracks|MIDI içe aktar|Importar pistas MIDI
+Load Drumset|Davul seti yükle|Cargar batería
+Save Drumset|Davul setini kaydet|Guardar batería
+Sync All Samples|Tüm sample'ları eşitle|Sincronizar samples
+Save preset|Preset kaydet|Guardar preset
+Rack Preset|Raf preset'i|Preset de rack
+My Files|Dosyalarım|Mis archivos
+FILE|DOSYA|ARCHIVO
+EDIT|DÜZEN|EDITAR
+ADD|EKLE|AÑADIR
+VIEW|GÖRÜNÜM|VER
+OPTIONS|SEÇENEKLER|OPCIONES
+HELP|YARDIM|AYUDA
+Playlist|Playlist|Playlist
+Piano roll|Piano roll|Piano roll
+Channel Rack|Channel Rack|Channel Rack
+Mixer|Mikser|Mezclador
+Browser|Tarayıcı|Navegador
+Plugins of this channel|Bu kanalın plugin'leri|Plugins de este canal
+Maximize|Büyüt|Maximizar
+Restore|Küçült|Restaurar
+Add channel|Kanal ekle|Añadir canal
+Open song|Şarkı aç|Abrir canción
+Windows|Pencereler|Ventanas
+Arrange windows|Pencereleri düzenle|Ordenar ventanas
+Mobile interface|Mobil arayüz|Interfaz móvil
+Song|Şarkı|Canción
+SONG|ŞARKI|CANCIÓN
+Drag a sound to the playlist|Sesi playlist'e sürükle|Arrastra un sonido a la playlist
+Editor|Düzenleyici|Editor
+Select a clip to edit it here|Burada düzenlemek için bir klip seç|Elige un clip para editarlo aquí
+Mixer track|Mikser kanalı|Pista del mezclador
+Paste sample|Sample yapıştır|Pegar sample
+Add Module|Modül ekle|Añadir módulo
+SENDS|GÖNDERİMLER|ENVÍOS
+Add Send|Gönderim ekle|Añadir envío
+Add MIDI Send|MIDI gönderimi ekle|Añadir envío MIDI

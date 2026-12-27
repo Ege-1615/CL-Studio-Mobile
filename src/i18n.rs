@@ -1,11 +1,19 @@
-//! The interface languages (Honeydew change): English, Vietnamese, Japanese and Russian. [`tr`] gives the current
+//! The interface languages (Honeydew change): English, Vietnamese, Japanese and Russian, and WL Studio's Turkish and
+//! Spanish, which cover more of the app ([`TR_ES`]). [`tr`] gives the current
 //! language's text for an English label, and the label itself where [`TABLE`] has none, so a label not translated yet
 //! shows in English. Labels keep their English text as identity (ids, tests, stored values): only drawing translates.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 
 /// The languages by the stored id, each in its own words.
-pub const LANGUAGES: [&str; 4] = ["English", "Tiếng Việt", "日本語", "Русский"];
+pub const LANGUAGES: [&str; 6] = [
+    "English",
+    "Tiếng Việt",
+    "日本語",
+    "Русский",
+    "Türkçe",
+    "Español",
+];
 
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
@@ -26,13 +34,87 @@ pub fn tr(label: &str) -> &str {
 }
 
 fn lookup(label: &str, language: u8) -> &str {
-    let Some(column) = language.checked_sub(1) else {
-        return label;
-    };
-    match TABLE.binary_search_by(|row| row.0.cmp(label)) {
-        Ok(at) => TABLE[at].1[usize::from(column)],
-        Err(_) => label,
+    match language {
+        0 => label,
+        4 | 5 => (latin().labels.get(label)).map_or(label, |row| row[usize::from(language) - 4]),
+        _ => match TABLE.binary_search_by(|row| row.0.cmp(label)) {
+            Ok(at) => TABLE[at].1[usize::from(language) - 1],
+            Err(_) => label,
+        },
     }
+}
+
+/// `line` of a message in the current language: a label, or one of [`TR_ES`]'s with `{}` where a number or a name goes.
+pub fn tr_line(line: &str) -> std::borrow::Cow<'_, str> {
+    line_in(line, CURRENT.load(Ordering::Relaxed))
+}
+
+fn line_in(line: &str, language: u8) -> std::borrow::Cow<'_, str> {
+    let whole = lookup(line, language);
+    if whole != line || !matches!(language, 4 | 5) {
+        return whole.into();
+    }
+    for (pattern, row) in &latin().patterns {
+        let Some(filled) = fill(line, pattern, row[usize::from(language) - 4]) else {
+            continue;
+        };
+        return filled.into();
+    }
+    line.into()
+}
+
+/// `line` as `pattern` reads it, its `{}` parts put into `translation`; `None` when it does not match.
+fn fill(line: &str, pattern: &str, translation: &str) -> Option<String> {
+    let mut fixed = pattern.split("{}");
+    let mut rest = line.strip_prefix(fixed.next()?)?;
+    let mut parts = Vec::new();
+    let mut fixed = fixed.peekable();
+    while let Some(next) = fixed.next() {
+        // The last piece ends the line.
+        let at = match fixed.peek() {
+            None => rest
+                .len()
+                .checked_sub(next.len())
+                .filter(|&at| rest.is_char_boundary(at))?,
+            Some(_) => rest.find(next)?,
+        };
+        let (part, after) = rest.split_at(at);
+        parts.push(part);
+        rest = after.strip_prefix(next)?;
+    }
+    let mut out = String::new();
+    let mut pieces = translation.split("{}");
+    out.push_str(pieces.next()?);
+    for (part, piece) in parts.iter().zip(pieces) {
+        out.push_str(part);
+        out.push_str(piece);
+    }
+    Some(out)
+}
+
+/// Turkish and Spanish: a line each, `English|Türkçe|Español`.
+const TR_ES: &str = include_str!("i18n/tr_es.txt");
+
+/// [`TR_ES`] as looked up: the labels, and the lines with a `{}`.
+struct Latin {
+    labels: std::collections::HashMap<&'static str, [&'static str; 2]>,
+    patterns: Vec<(&'static str, [&'static str; 2])>,
+}
+
+fn latin() -> &'static Latin {
+    static LATIN: std::sync::OnceLock<Latin> = std::sync::OnceLock::new();
+    LATIN.get_or_init(|| {
+        let rows = TR_ES.lines().filter_map(|line| {
+            let mut cells = line.split('|');
+            Some((cells.next()?, [cells.next()?, cells.next()?]))
+        });
+        let (patterns, labels): (Vec<_>, Vec<_>) =
+            rows.partition(|(label, _)| label.contains("{}"));
+        Latin {
+            labels: labels.into_iter().collect(),
+            patterns,
+        }
+    })
 }
 
 /// English, then Vietnamese, Japanese and Russian; sorted by the English.
@@ -63,7 +145,6 @@ const TABLE: &[(&str, [&str; 3])] = &[
     ("Enable audio recording latency compensation", ["Bù độ trễ khi thu âm", "録音レイテンシー補正", "Компенсация задержки записи"]),
     ("Enable background audio (iOS Only)", ["Bật âm thanh nền (chỉ iOS)", "バックグラウンド再生 (iOSのみ)", "Фоновое аудио (только iOS)"]),
     ("Enable count-in when recording", ["Đếm nhịp trước khi thu", "録音時のカウントイン", "Отсчёт перед записью"]),
-    ("Enable ghost notes", ["Bật nốt mờ", "ゴーストノート", "Призрачные ноты"]),
     ("Enable multitrack recording", ["Bật thu âm đa rãnh", "マルチトラック録音", "Многодорожечная запись"]),
     ("Enable sharing files with nearby devices", ["Chia sẻ tệp với thiết bị ở gần", "近くの機器とファイル共有", "Обмен файлами с устройствами рядом"]),
     ("Export", ["Xuất", "エクスポート", "Экспорт"]),
@@ -124,6 +205,7 @@ const TABLE: &[(&str, [&str; 3])] = &[
     ("Show CPU and RAM meters", ["Hiện mức CPU và RAM", "CPUとRAMのメーターを表示", "Индикаторы ЦП и ОЗУ"]),
     ("Show hidden tracks", ["Hiện rãnh ẩn", "非表示トラックを表示", "Показывать скрытые дорожки"]),
     ("Show key names on keyboard and piano roll", ["Hiện tên phím trên bàn phím và piano roll", "鍵盤とピアノロールに音名を表示", "Названия клавиш на клавиатуре и в пиано-ролле"]),
+    ("Show notes of other clips", ["Bật nốt mờ", "ゴーストノート", "Призрачные ноты"]),
     ("Show performance overlay", ["Hiện lớp phủ hiệu năng", "パフォーマンス表示", "Показывать производительность"]),
     ("Show range labels on keyboard", ["Hiện nhãn quãng trên bàn phím", "鍵盤に音域を表示", "Метки диапазона на клавиатуре"]),
     ("Show value while dragging", ["Hiện giá trị khi kéo", "ドラッグ中に値を表示", "Показывать значение при перетаскивании"]),
@@ -166,5 +248,43 @@ mod tests {
         assert_eq!(lookup("SETTINGS", 2), "設定");
         assert_eq!(lookup("SETTINGS", 3), "НАСТРОЙКИ");
         assert_eq!(lookup("My own channel", 3), "My own channel");
+        assert_eq!(lookup("SETTINGS", 4), "AYARLAR");
+        assert_eq!(lookup("SETTINGS", 5), "AJUSTES");
+        assert_eq!(lookup("My own channel", 4), "My own channel");
+    }
+
+    /// Every label the other languages have, Turkish and Spanish have, once, with the same `{}` parts.
+    #[test]
+    fn turkish_and_spanish_cover_the_table() {
+        let rows: Vec<Vec<&str>> = (TR_ES.lines()).map(|l| l.split('|').collect()).collect();
+        assert!(
+            rows.iter()
+                .all(|r| r.len() == 3 && r.iter().all(|c| !c.is_empty()))
+        );
+        let parts = |s: &str| s.matches("{}").count();
+        assert!(
+            rows.iter()
+                .all(|r| parts(r[0]) == parts(r[1]) && parts(r[0]) == parts(r[2]))
+        );
+        assert_eq!(latin().labels.len() + latin().patterns.len(), rows.len());
+        for (label, _) in TABLE {
+            let same = ["MIDI:"].contains(label);
+            assert!(same || latin().labels.contains_key(label), "{label}");
+        }
+    }
+
+    #[test]
+    fn a_message_line_keeps_its_numbers_and_names() {
+        assert_eq!(line_in("Delete the 3 clips?", 4), "3 klip silinsin mi?");
+        assert_eq!(
+            line_in("This leaves \"Bas ğ\", 2 lanes empty.", 4),
+            "Bundan sonra \"Bas ğ\", 2 lanes boş kalır."
+        );
+        assert_eq!(
+            line_in("Unpacked 3 files into \"Plugins/X\"", 5),
+            "3 files extraídos en \"Plugins/X\""
+        );
+        assert_eq!(line_in("Something else", 4), "Something else");
+        assert_eq!(line_in("Delete the 3 clips?", 0), "Delete the 3 clips?");
     }
 }

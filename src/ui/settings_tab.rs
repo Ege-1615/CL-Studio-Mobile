@@ -255,6 +255,8 @@ const REMOVE_LIBRARY_FOLDER: &str = "Remove from the library";
 enum Choice {
     SoundMode,
     Theme,
+    /// `Interface:` (WL Studio): the mobile interface or the PC one ([`crate::ui::pc`]).
+    Interface,
     /// `Language:` ([`crate::i18n::LANGUAGES`]).
     Language,
     /// `Animation`: `Full`, `Reduced` (no animations) or `Minimal` (no scroll inertia either).
@@ -284,7 +286,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; 59] = {
+const ROWS: [Row; 60] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -339,6 +341,7 @@ const ROWS: [Row; 59] = {
         row("Metronome when recording", Toggle(|s| &mut s.rec_metronome)),
         row("Metronome level", Level),
         row("User interface:", Header),
+        row("Interface:", Dropdown(Choice::Interface)),
         row("Language:", Dropdown(Choice::Language)),
         row("Theme:", Dropdown(Choice::Theme)),
         row("Theme creator", ThemeCreator),
@@ -348,7 +351,7 @@ const ROWS: [Row; 59] = {
         // Honeydew change (#171).
         row("Show value while dragging", Toggle(|s| &mut s.value_bubble)),
         row("Application:", Header),
-        row("Enable ghost notes", Toggle(|s| &mut s.ghost_notes)),
+        row("Show notes of other clips", Toggle(|s| &mut s.ghost_notes)),
         row(
             "Show key names on keyboard and piano roll",
             Toggle(|s| &mut s.key_names),
@@ -1163,7 +1166,7 @@ impl SettingsTab {
                     m,
                     room,
                     Align2::LEFT_CENTER,
-                    &folders,
+                    crate::i18n::tr(&folders),
                     size,
                     text,
                 );
@@ -1186,7 +1189,7 @@ impl SettingsTab {
                     m,
                     room,
                     Align2::LEFT_CENTER,
-                    state,
+                    crate::i18n::tr(state),
                     size,
                     text,
                 );
@@ -1211,7 +1214,7 @@ impl SettingsTab {
                     m,
                     room,
                     Align2::LEFT_CENTER,
-                    &state,
+                    crate::i18n::tr(&state),
                     size,
                     text,
                 );
@@ -1239,7 +1242,7 @@ impl SettingsTab {
                     m,
                     room,
                     Align2::LEFT_CENTER,
-                    &folders,
+                    crate::i18n::tr(&folders),
                     size,
                     text,
                 );
@@ -1420,6 +1423,11 @@ impl Choice {
                 .into_iter()
                 .map(|t| (t.id as usize, t.name))
                 .collect(),
+            Choice::Interface => ["Mobile", "PC"]
+                .into_iter()
+                .map(str::to_owned)
+                .enumerate()
+                .collect(),
             Choice::Language => (crate::i18n::LANGUAGES.iter())
                 .map(|&label| label.to_owned())
                 .enumerate()
@@ -1450,6 +1458,7 @@ impl Choice {
             // A theme of the user's is no built-in one.
             Choice::Theme if !s.custom_theme.is_empty() => usize::MAX,
             Choice::Theme => s.theme as usize,
+            Choice::Interface => usize::from(s.pc_interface),
             Choice::Language => usize::from(s.language),
             Choice::Animation if !s.inertia => 2,
             Choice::Animation => usize::from(!s.animations),
@@ -1464,6 +1473,7 @@ impl Choice {
         match self {
             Choice::SoundMode => s.sound_mode = value as u8,
             Choice::Theme => (s.theme, s.custom_theme) = (value as u32, String::new()),
+            Choice::Interface => s.pc_interface = value == 1,
             Choice::Language => s.language = value as u8,
             Choice::Animation => (s.animations, s.inertia) = (value == 0, value != 2),
             Choice::SampleMemory => s.sample_memory_limit = value as u8,
@@ -1618,6 +1628,7 @@ mod tests {
                 "Metronome when recording",
                 "Metronome level",
                 "User interface:",
+                "Interface:",
                 "Language:",
                 "Theme:",
                 "Theme creator",
@@ -1626,7 +1637,7 @@ mod tests {
                 "Animation:",
                 "Show value while dragging",
                 "Application:",
-                "Enable ghost notes",
+                "Show notes of other clips",
                 "Show key names on keyboard and piano roll",
                 "Set middle C to C4",
                 "Show range labels on keyboard",
@@ -1816,7 +1827,7 @@ mod tests {
     impl Rig {
         /// Tall enough to show every row (2 U each) without scrolling.
         fn new() -> Self {
-            Self::with_height(3264.0)
+            Self::with_height(3328.0)
         }
 
         fn with_height(height: f32) -> Self {
@@ -2398,7 +2409,7 @@ mod tests {
             let mut rig = Rig::at(ppp, scale, WIDE_U);
             let m = Metrics::from_pixels_per_point(ppp, scale);
             let (u, t) = (m.u(1.0), m.t());
-            assert!(Settings::default().ghost_notes && !Settings::default().middle_c_is_c4);
+            assert!(Settings::default().rec_metronome && !Settings::default().middle_c_is_c4);
             let dots = |rig: &Rig, label: &str| -> Vec<(egui::Pos2, Color32)> {
                 let control = rig.rect_of(row_id(index(label)));
                 (rig.shapes.iter())
@@ -2415,7 +2426,10 @@ mod tests {
                     .collect()
             };
             let at = format!("ppp {ppp} scale {scale}");
-            for (label, on) in [("Enable ghost notes", true), ("Set middle C to C4", false)] {
+            for (label, on) in [
+                ("Metronome when recording", true),
+                ("Set middle C to C4", false),
+            ] {
                 let middle = rig.rect_of(row_id(index(label))).center().y;
                 let found = dots(&rig, label);
                 let want = [(
@@ -2432,9 +2446,12 @@ mod tests {
                 );
             }
             // Flipped: the dots swap.
-            rig.click_row("Enable ghost notes");
-            let middle = rig.rect_of(row_id(index("Enable ghost notes"))).center().y;
-            let found = dots(&rig, "Enable ghost notes");
+            rig.click_row("Metronome when recording");
+            let middle = rig
+                .rect_of(row_id(index("Metronome when recording")))
+                .center()
+                .y;
+            let found = dots(&rig, "Metronome when recording");
             assert!(
                 (found[0].0.y - (middle + 4.0 * t)).abs() < 0.01 && found[0].1 == menu_fill,
                 "{at}: {found:?}"

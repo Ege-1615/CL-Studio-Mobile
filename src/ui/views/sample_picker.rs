@@ -491,7 +491,7 @@ pub(super) fn send_plays(plays: Vec<Play>, data: Option<Arc<SampleData>>, audio:
 }
 
 /// Decodes the audio file `path` on the worker for a sample strip alone (SONGS' preview, #106), as a pick decodes.
-pub(super) fn decode_file(files: &ProjectFiles, path: &Path) -> Decoding {
+pub(crate) fn decode_file(files: &ProjectFiles, path: &Path) -> Decoding {
     let (key, read) = (sample_key(files, path), pick_bytes(files, path));
     decoding(key, read, false, None, true)
 }

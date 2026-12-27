@@ -35,6 +35,7 @@ use crate::ui::split;
 use crate::ui::transport_extras::Load;
 use crate::ui::views::main_menu::{QUIT_TAG, exit_question, quit_question};
 use crate::ui::views::{self, AppCtx, Nav, Navigation, Overlay, Slots, SongEdit, View};
+use crate::ui::pc::{self, Window};
 use crate::ui::{panel_resize, wheels};
 
 mod audio_edit;
@@ -144,6 +145,8 @@ pub struct HoneydewApp {
     /// Android: the frames in a row a panic ended ([`eframe::App::update`]).
     #[cfg(target_os = "android")]
     lost_frames: u32,
+    /// The PC interface's windows and toolbar ([`crate::ui::pc`]).
+    pub(crate) pc: crate::ui::pc::Pc,
     /// The SETTINGS values: the theme, UI scale, keyboard labels and meters follow them.
     settings: Settings,
     /// What `storage` holds: the settings as last saved.
@@ -309,6 +312,7 @@ impl Default for HoneydewApp {
         Self {
             #[cfg(target_os = "android")]
             lost_frames: 0,
+            pc: crate::ui::pc::Pc::default(),
             settings: Settings::default(),
             settings_saved: Settings::default(),
             settings_unflushed: false,
@@ -677,6 +681,10 @@ impl HoneydewApp {
     /// takes the keyboard); a channel's `Edit` is its main lane's current clip's
     /// ([`views::main_clip`]), else nothing.
     pub fn navigate(&mut self, nav: Nav) {
+        // The PC interface's mixer is a window of its own, beside the playlist and an editor.
+        if self.settings.pc_interface && nav == Nav::Show(View::Mixer) {
+            return self.pc.toggle(crate::ui::pc::Window::Mixer);
+        }
         let nav = match nav {
             Nav::Edit(channel) => match views::main_clip(&self.song, channel) {
                 Some(key) => Nav::EditClip(key),
@@ -2383,6 +2391,11 @@ impl HoneydewApp {
             self.settings.keyboard_kind(),
         );
         let chords = (!piano).then(|| self.chord_input(&chord_set, key_input.enabled));
+        let on_pc = shown.pc_interface;
+        if on_pc && self.nav.view == View::Mixer {
+            self.nav.view = View::Playlist;
+        }
+        let song_title = self.song.title.clone();
         let (mut actions, mut navs, overlay_navs, edit) = egui::CentralPanel::default()
             .frame(egui::Frame::NONE.fill(self.theme.colors.background.to_color32()))
             .show(ctx, |ui| {
@@ -2392,19 +2405,35 @@ impl HoneydewApp {
                 // covers the bar; any other overlay but the strip covers everything.
                 let over = |o: &Overlay| !matches!(o, Overlay::Rack(_) | Overlay::KeyboardSettings);
                 let covered = self.nav.overlays.iter().any(over);
-                let grabbed = self
-                    .main_screen
-                    .grab(ui, &metrics, covered, screen.height());
-                let (mut regions, strip) = panel::panel_layout(
-                    ui.ctx(),
-                    screen,
-                    grabbed,
-                    strip_n,
-                    &mut self.settings,
-                    &mut self.main_screen,
-                    &mut self.nav.overlays,
-                    &metrics,
-                );
+                let grabbed = (self.main_screen)
+                    .grab(ui, &metrics, covered, screen.height())
+                    .filter(|_| !on_pc);
+                let (mut regions, strip) = if on_pc {
+                    let places = self.pc.layout(screen, &metrics);
+                    let row = |y: f32| egui::Rect::from_x_y_ranges(screen.x_range(), y..=y);
+                    let regions = crate::ui::main_screen::Regions {
+                        screen,
+                        area: places.browser.union(places.work),
+                        editor: places.work,
+                        rack: places.work,
+                        transport: row(places.keys.top()),
+                        keyboard: places.keys,
+                        strip: row(places.keys.top()),
+                        ctrl: row(places.toolbar.bottom()),
+                    };
+                    (regions, 0.0)
+                } else {
+                    panel::panel_layout(
+                        ui.ctx(),
+                        screen,
+                        grabbed,
+                        strip_n,
+                        &mut self.settings,
+                        &mut self.main_screen,
+                        &mut self.nav.overlays,
+                        &metrics,
+                    )
+                };
                 // The rack slides in and out a step per frame; the view is laid out left of it.
                 let racked = (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::Rack(_)));
                 let width = regions.area.width() * metrics.ppp();
@@ -2488,7 +2517,103 @@ impl HoneydewApp {
                     crate::ui::edit_keys::set_focus(&ctx, free && held);
                     egui::Id::new(id)
                 };
-                if self.nav.view == View::Mixer {
+                if on_pc {
+                    let work = self.pc.layout(screen, &metrics).work.intersect(view_rect);
+                    let browser = self.pc.layout(screen, &metrics).browser;
+                    let covered = app.covered;
+                    let windows = self.pc.windows(ui, work, editor, &metrics);
+                    app.regions.editor = work;
+                    app.covered = covered || self.pc.covers(ui, None);
+                    let input = ScreenInput {
+                        covered: app.covered,
+                        ..input
+                    };
+                    let at_root = windows.is_empty();
+                    focus::container(ui, keys(focus::PLAYLIST, at_root), work, |ui| {
+                        let clip = ui.clip_rect();
+                        ui.set_clip_rect(clip.intersect(work));
+                        self.main_screen.playlist(ui, &mut app, input, &mut actions);
+                        ui.set_clip_rect(clip);
+                    });
+                    app.covered = covered;
+                    if browser.width() > 0.0 {
+                        self.pc.browser.show(ui, &mut app, browser);
+                    }
+                    // The editor follows the playlist's current clip, as the mobile interface's does.
+                    let current = self.main_screen.clips.current_clip(&app);
+                    if editor {
+                        match current.and_then(|r| self.slots.follow(r.into(), app.song)) {
+                            Some(view) => self.nav.view = view,
+                            None => {
+                                self.nav.view = View::Playlist;
+                                navs.push(Nav::Collapse);
+                            }
+                        }
+                    }
+                    let top = windows.last().map(|w| w.0);
+                    for (window, rect) in windows {
+                        if window == Window::Editor && self.nav.view == View::Playlist {
+                            continue;
+                        }
+                        let channel = app.song.channels.get(*app.selected);
+                        let title = (window == Window::Editor)
+                            .then(|| channel.map(|c| c.name.clone()))
+                            .flatten();
+                        let title = title.as_deref();
+                        let Some(inner) = self.pc.frame(ui, &cx, work, (window, rect), title) else {
+                            if window == Window::Editor {
+                                navs.push(Nav::Collapse);
+                            }
+                            continue;
+                        };
+                        app.regions.editor = inner;
+                        app.covered = covered || self.pc.covers(ui, Some(window));
+                        let clip = ui.clip_rect();
+                        ui.set_clip_rect(clip.intersect(inner));
+                        let first = top == Some(window);
+                        match window {
+                            Window::Channels => {
+                                let covered = app.covered;
+                                let screen = &mut self.main_screen;
+                                navs.extend(pc::channels::show(
+                                    &mut self.pc.channels,
+                                    ui,
+                                    &mut app,
+                                    screen,
+                                    inner,
+                                    covered,
+                                ));
+                            }
+                            Window::Mixer => {
+                                focus::container(ui, keys(focus::MIXER, first), inner, |ui| {
+                                    navs.extend(self.slots.view(View::Mixer, ui, &mut app));
+                                });
+                            }
+                            Window::Editor => {
+                                let view = self.nav.view;
+                                if let View::PianoRoll(channel) = view {
+                                    self.slots.piano_roll.sounding =
+                                        lit.get(channel).copied().unwrap_or(0);
+                                }
+                                if let View::AutomationEditor(channel) = view {
+                                    let editor = &mut self.slots.automation_editor;
+                                    let key = editor.current(app.song, channel);
+                                    editor.init = key.and_then(|k| {
+                                        automation::automated_init(&self.automated, app.song, k)
+                                    });
+                                }
+                                focus::container(ui, keys(focus::EDITOR, first), inner, |ui| {
+                                    navs.extend(self.slots.view(view, ui, &mut app));
+                                });
+                            }
+                        }
+                        ui.set_clip_rect(clip);
+                        self.pc.edges(ui, &cx, work, (window, rect));
+                    }
+                    self.pc.end_frame(ui, work, &metrics);
+                    app.covered = covered;
+                    app.regions.editor = view_rect;
+                } else if self.nav.view == View::Mixer {
                     focus::container(ui, keys(focus::MIXER, true), view_rect, |ui| {
                         navs.extend(self.slots.view(View::Mixer, ui, &mut app));
                     });
@@ -2591,9 +2716,30 @@ impl HoneydewApp {
                 // A tap on an editor's playhead knob plays (`AppCtx::play`): before the transport's buttons, which may
                 // stop it this frame.
                 self.main_screen.playing |= app.playing;
-                self.main_screen
-                    .chrome(ui, &cx, input, &regions, &mut actions);
-                views::drum_editor::after_chrome(&mut self.slots.drum_editor, ui, &mut app);
+                if on_pc {
+                    let hidden =
+                        std::mem::replace(&mut self.main_screen.panel_hidden, !self.pc.keys_open);
+                    (self.main_screen).chrome(ui, &cx, input, &regions, &mut actions);
+                    self.main_screen.panel_hidden = hidden;
+                    let bar = self.pc.layout(screen, &metrics).toolbar;
+                    pc::toolbar::show(
+                        &mut self.pc,
+                        ui,
+                        &mut app,
+                        &mut self.main_screen,
+                        bar,
+                        input,
+                        &song_title,
+                        &mut actions,
+                        &mut navs,
+                    );
+                } else {
+                    self.main_screen
+                        .chrome(ui, &cx, input, &regions, &mut actions);
+                }
+                if !on_pc || self.pc.keys_open {
+                    views::drum_editor::after_chrome(&mut self.slots.drum_editor, ui, &mut app);
+                }
                 // The corner buttons go over the rack and under the other overlays.
                 let hue = app.song.channels.get(input.selected).map_or(0.0, |c| c.hue);
                 let ink = crate::theme::channel_color(hue, cx.theme).to_color32();
@@ -2601,6 +2747,10 @@ impl HoneydewApp {
                 // back in.
                 let tab_place = std::cell::Cell::new(app.settings.rack_tab_place);
                 let corner = |ui: &mut egui::Ui| {
+                    // The PC interface's toolbar has them.
+                    if on_pc {
+                        return;
+                    }
                     let (selected, screen) = ((input.selected, ink), &mut self.main_screen);
                     let place = tab_place.get();
                     let at =
@@ -3072,6 +3222,7 @@ mod tests {
     mod midi;
     mod module_samples;
     mod nav_gaps;
+    mod pc_interface;
     mod new_channel;
     mod new_song;
     mod new_template;

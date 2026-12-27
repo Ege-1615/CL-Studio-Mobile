@@ -379,15 +379,17 @@ impl SaveDialog {
         painter.text(
             l.name_label.center(),
             Align2::CENTER_CENTER,
-            "File Name",
+            crate::i18n::tr("File Name"),
             small.clone(),
             text,
         );
         painter.text(
             l.description.center(),
             Align2::CENTER_CENTER,
-            self.preset
-                .map_or(self.format.description(), PresetKind::format),
+            crate::i18n::tr(
+                self.preset
+                    .map_or(self.format.description(), PresetKind::format),
+            ),
             small.clone(),
             text,
         );

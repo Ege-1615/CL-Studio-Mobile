@@ -1417,6 +1417,8 @@ fn note(pos: u32, key: u8) -> Event {
 #[test]
 fn ghost_notes_show_another_channels_notes_while_the_setting_is_on() {
     let mut rig = Rig::with_drums_and_synth();
+    assert!(!rig.app.settings.ghost_notes, "off unless asked for");
+    rig.app.settings.ghost_notes = true;
     rig.app
         .add_channel(ChannelKind::Synth(SynthKind::MiniSynth), 0);
     let bass = rig.app.song.channels[3].lanes[0].add_clip(0, 4.0);

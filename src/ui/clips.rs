@@ -3698,7 +3698,8 @@ impl FloatingRow {
             ui.ctx().request_repaint();
         }
         let (d, scale) = (m.u(BUTTON_D), row_pop_scale(a));
-        let font = label_font(ui.ctx(), m, d, labels);
+        let labels: Vec<&str> = labels.iter().map(|l| crate::i18n::tr(l)).collect();
+        let font = label_font(ui.ctx(), m, d, &labels);
         let mut clicked = None;
         for (i, &label) in labels.iter().enumerate() {
             let center = pos2(

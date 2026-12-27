@@ -2229,6 +2229,7 @@ fn hide_track_takes_its_row_and_ghost_notes_but_not_its_sound() {
     use honeydew_audio::device::AudioRenderer;
     const HIDE_TRACK: (usize, usize) = (0, 5);
     let mut rig = Rig::with_drums_and_synth();
+    rig.app.settings.ghost_notes = true;
     rig.app
         .add_channel(ChannelKind::Synth(SynthKind::MiniSynth), 0);
     rig.app.song.channels[3].lanes[0]

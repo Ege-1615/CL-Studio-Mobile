@@ -65,6 +65,7 @@ pub mod midi_import;
 // The dialog base: the dim and the floating panel.
 pub mod dialog;
 // The performance monitor's data and drawing: the PROJECT block and the floating overlay.
+pub mod pc;
 pub mod performance;
 // The keymap's editing and zoom actions in the editor grids.
 pub mod edit_keys;

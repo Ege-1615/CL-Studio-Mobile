@@ -150,6 +150,9 @@ pub struct Settings {
     /// `Smooth sound (heavy projects)` (WL Studio's own key): the sound is rendered ahead (`honeydew_audio::ahead`).
     #[serde(rename = "smoothSound")]
     pub smooth_sound: bool,
+    /// `Interface:` (WL Studio's own key): the PC interface ([`crate::ui::pc`]) in place of the mobile one.
+    #[serde(rename = "pcInterface")]
+    pub pc_interface: bool,
     /// `Play notes that started earlier` (PR #199, a Honeydew deviation, off by default as FL Studio Mobile never
     /// starts a note mid-way): a re-sync (Play, a seek, a loop wrap) starts the notes that cover the playhead.
     #[serde(rename = "playTruncatedNotes")]
@@ -206,8 +209,8 @@ pub struct Settings {
     /// `Animation` is not `Minimal`: scrolls coast after a fling.
     #[serde(rename = "enableInertia")]
     pub inertia: bool,
-    /// `Enable ghost notes` (read by the piano roll).
-    #[serde(rename = "ghostnotes")]
+    /// `Show notes of other clips` (WL Studio's own key, off by default; FL Studio Mobile's `ghostnotes` was on).
+    #[serde(rename = "otherClipsNotes")]
     pub ghost_notes: bool,
     /// `Show key names on keyboard and piano roll`.
     #[serde(rename = "showKeyNames")]
@@ -401,7 +404,7 @@ pub const VERSION_SIZE_LIMITS: [u32; 7] = [64, 128, 256, 512, 1024, 2048, 4096];
 pub const ORIENTATIONS: [(&str, i32); 3] = [("Auto", 13), ("Portrait", 7), ("Landscape", 6)];
 
 impl Default for Settings {
-    /// The fresh-install state: ghost notes, range labels, the count-in, the recording's metronome and the CPU and RAM
+    /// The fresh-install state: range labels, the count-in, the recording's metronome and the CPU and RAM
     /// meters on, the latency toggle unset (shown ON, compensating), the other toggles off, `NATIVE`, `Classic Gray`
     /// (the fallback theme), `100 %` and `Animation` `Full`. The metronome level is half way; the drum pads are locked.
     fn default() -> Self {
@@ -409,6 +412,7 @@ impl Default for Settings {
             midi_device: ANY.to_owned(),
             multi_core: false,
             smooth_sound: false,
+            pc_interface: false,
             play_truncated_notes: false,
             mcp_enabled: false,
             mcp_port: MCP_DEFAULT_PORT,
@@ -427,7 +431,7 @@ impl Default for Settings {
             language: 0,
             animations: true,
             inertia: true,
-            ghost_notes: true,
+            ghost_notes: false,
             key_names: false,
             middle_c_is_c4: false,
             range_labels: true,
@@ -881,6 +885,7 @@ mod tests {
             midi_device: "Keys 49".into(),
             multi_core: !d.multi_core,
             smooth_sound: true,
+            pc_interface: true,
             play_truncated_notes: !d.play_truncated_notes,
             mcp_enabled: !d.mcp_enabled,
             mcp_port: 57999,
@@ -966,7 +971,7 @@ mod tests {
         let d = Settings::default();
         // The rows that default on, and the count-in.
         assert!(
-            d.ghost_notes && d.range_labels && d.hardware_meters && d.count_in && d.rec_metronome
+            !d.ghost_notes && d.range_labels && d.hardware_meters && d.count_in && d.rec_metronome
         );
         assert!(d.picker_keys);
         // The latency toggle is ON: it compensates.
@@ -1107,12 +1112,12 @@ mod tests {
     #[test]
     fn one_unreadable_field_does_not_take_the_others_with_it() {
         let s = Settings::load(&stored(
-            r#"{"soundModeAndr":300,"uiscale":-1,"ghostnotes":false}"#,
+            r#"{"soundModeAndr":300,"uiscale":-1,"otherClipsNotes":true}"#,
         ));
         assert_eq!(
             s,
             Settings {
-                ghost_notes: false,
+                ghost_notes: true,
                 ..Settings::default()
             }
         );
@@ -1121,12 +1126,12 @@ mod tests {
     #[test]
     fn out_of_range_values_load_as_defaults() {
         let s = Settings::load(&stored(
-            r#"{"theme": 9, "uiscale": 9, "soundModeAndr": 4, "mtmlevel": 1.5, "recInputGainDb": 30, "ghostnotes": false}"#,
+            r#"{"theme": 9, "uiscale": 9, "soundModeAndr": 4, "mtmlevel": 1.5, "recInputGainDb": 30, "otherClipsNotes": true}"#,
         ));
         assert_eq!(
             s,
             Settings {
-                ghost_notes: false,
+                ghost_notes: true,
                 ..Settings::default()
             }
         );
@@ -1220,7 +1225,6 @@ mod tests {
                 "editorRibbonShift",
                 "enableAnimations",
                 "enableInertia",
-                "ghostnotes",
                 "graphTabShift",
                 "gridSize",
                 "importNoticeAccepted",
@@ -1239,6 +1243,8 @@ mod tests {
                 "mtmlevel",
                 "multiCore",
                 "multitrackrec",
+                "otherClipsNotes",
+                "pcInterface",
                 "performanceOverlay",
                 "pianoRollPanSnap",
                 "pianoRollVelocitySnap",
@@ -1390,7 +1396,7 @@ mod tests {
     #[test]
     fn a_stored_device_name_survives_a_load_and_a_save_when_the_device_is_gone() {
         // Nothing here knows which devices exist: the name is kept so that the device reconnects when it returns.
-        let mut mem = stored(r#"{"MidiDevice":"Gone Keys 49","ghostnotes":false}"#);
+        let mut mem = stored(r#"{"MidiDevice":"Gone Keys 49","otherClipsNotes":true}"#);
         let s = Settings::load(&mem);
         assert_eq!(s.midi_device, "Gone Keys 49");
         s.save(&mut mem);

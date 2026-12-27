@@ -557,6 +557,17 @@ impl MainScreen {
         self.ram.text()
     }
 
+    /// Reads the memory for [`Self::ram_text`], at its pace.
+    pub(crate) fn poll_memory(&mut self, ui: &egui::Ui) {
+        self.ram.poll(ui.input(|i| i.time));
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+    }
+
+    /// Opens the add-channel popup, as the playlist's `+` does.
+    pub(crate) fn open_add_channel(&mut self) {
+        self.add_channel_open = true;
+    }
+
     /// The machine's memory at the readout's last read, where the platform reports it.
     pub fn system_memory(&self) -> Option<SystemMemory> {
         self.ram.system()
@@ -1399,9 +1410,16 @@ impl MainScreen {
         let panel = Rect::from_min_max(regions.transport.min, regions.keyboard.max);
         let shown = wheels_shown(input, regions.keyboard, cx.m);
         keyboard::panel_backdrop(ui.painter(), panel, shown.then_some(regions.keyboard), cx);
-        self.zone_and_tap(ui, cx.m, input, regions, shown, actions);
+        // The PC interface (`ui::pc`) has its transport in its toolbar: no bar here, and no panel to size.
+        if regions.transport.height() > 0.0 {
+            self.zone_and_tap(ui, cx.m, input, regions, shown, actions);
+        } else {
+            self.zone = None;
+        }
         let grabbed = std::mem::take(&mut self.grabbed);
-        self.transport(ui, regions, cx, input, actions);
+        if regions.transport.height() > 0.0 {
+            self.transport(ui, regions, cx, input, actions);
+        }
         let underline = (input.tracks.iter().find(|t| t.channel == input.selected))
             .map_or(cx.theme.colors.text, |t| channel_color(t.hue, cx.theme));
         let ink = underline.to_color32();

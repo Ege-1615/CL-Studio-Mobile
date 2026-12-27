@@ -1881,7 +1881,7 @@ impl RackPanel {
             ui,
             cx,
             label,
-            "SENDS",
+            crate::i18n::tr("SENDS"),
             FontSize::Pt10,
             Align2::LEFT_CENTER,
             text,
@@ -3162,7 +3162,10 @@ fn input_row(ui: &mut Ui, cx: &UiCtx, r: &InputRow) -> InputClicks {
 fn add_row(ui: &Ui, cx: &UiCtx, row: Rect, text: &str, ink: Color32, hole: Option<Color32>) {
     let m = cx.m;
     let painter = ui.painter();
-    let galley = painter.layout_no_wrap(text.to_owned(), m.font_id(FontSize::Pt10), ink);
+    // The spaces after a label keep its place.
+    let name = text.trim_end();
+    let text = format!("{}{}", crate::i18n::tr(name), &text[name.len()..]);
+    let galley = painter.layout_no_wrap(text, m.font_id(FontSize::Pt10), ink);
     let r = 0.4 * row.height();
     let left = row.center().x - (2.0 * r + m.u(0.5) + galley.size().x) / 2.0;
     let c = pos2(left + r, row.center().y);

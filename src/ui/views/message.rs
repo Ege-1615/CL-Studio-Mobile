@@ -77,7 +77,7 @@ pub fn show_wrapped(
     };
     let max_w = m.floor_px(share * x.span());
     let wrapped: Vec<String> = (lines.iter())
-        .flat_map(|l| wrap(l, max_w, |t| width(t, &font)))
+        .flat_map(|l| wrap(&crate::i18n::tr_line(l), max_w, |t| width(t, &font)))
         .collect();
     let choices: Vec<(Answer, &str)> = match confirm {
         None => vec![(Answer::Yes, "OK")],
