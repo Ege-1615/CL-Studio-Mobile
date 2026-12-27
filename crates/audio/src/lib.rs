@@ -19,6 +19,7 @@ pub mod half_time;
 pub mod input;
 pub mod instrument;
 pub mod lemon;
+pub mod melon;
 pub mod metronome;
 pub mod minisynth;
 pub mod mixer;
@@ -111,6 +112,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         de_esser::DE_ESSER => ("De-esser", de_esser::PARAMS),
         denoise::DENOISE => ("Denoise", denoise::PARAMS),
         half_time::HALF_TIME => ("Half Time", half_time::PARAMS),
+        id if melon::name(id).is_some() => (melon::name(id)?, melon::PARAMS),
         _ => return None,
     };
     Some(EffectInfo {
@@ -554,6 +556,10 @@ impl AudioEffect {
                     Processor::HalfTime(Box::new(state)),
                 )
             }
+            id if melon::name(id).is_some() => (
+                melon::defaults(id).to_vec(),
+                Processor::Melon(Box::new(melon::MelonState::new(id, sample_rate))),
+            ),
             _ => return Err(EffectError::UnsupportedEffect(id)),
         };
         let mut effect = Self {
@@ -920,6 +926,7 @@ impl AudioEffect {
             Processor::Modulator(_) => return usize::MAX,
             Processor::TapeStop(state) => state.ring_len(),
             Processor::HalfTime(state) => state.ring_len(),
+            Processor::Melon(state) => state.ring_len(),
             _ => 0,
         };
         ((IDLE_SECONDS * self.sample_rate) as usize).max(ring)
@@ -1020,6 +1027,7 @@ enum Processor {
     DeEsser(Box<de_esser::DeEsserState>),
     Denoise(Box<denoise::DenoiseState>),
     HalfTime(Box<half_time::HalfTimeState>),
+    Melon(Box<melon::MelonState>),
     Monitor,
 }
 
@@ -1066,6 +1074,7 @@ impl Processor {
             Self::DeEsser(state) => state.refresh(params, sample_rate),
             Self::Denoise(state) => state.refresh(params, sample_rate),
             Self::HalfTime(state) => state.refresh(params, sample_rate),
+            Self::Melon(state) => state.refresh(params, sample_rate),
             Self::Monitor => {}
         }
     }
@@ -1097,6 +1106,7 @@ impl Processor {
             Self::LemonReverb(state) => state.set_tempo(context.tempo_bpm),
             Self::Modulator(state) => state.prepare_block(context),
             Self::HalfTime(state) => state.prepare_block(context),
+            Self::Melon(state) => state.prepare_block(context),
             Self::Waveshaper(state) => {
                 state
                     .prepare_block(
@@ -1146,6 +1156,7 @@ impl Processor {
             Self::DeEsser(state) => state.process_frame(l, r),
             Self::Denoise(state) => state.process_frame(l, r),
             Self::HalfTime(state) => state.process_frame(l, r),
+            Self::Melon(state) => state.process_frame(l, r),
             Self::Monitor => (l, r),
         }
     }
@@ -1207,6 +1218,7 @@ impl Processor {
             Self::DeEsser(state) => state.reset(),
             Self::Denoise(state) => state.reset(),
             Self::HalfTime(state) => state.reset(),
+            Self::Melon(state) => state.reset(),
             Self::Monitor => {}
         }
     }

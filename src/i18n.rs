@@ -10,10 +10,15 @@ pub const LANGUAGES: [&str; 4] = ["English", "Tiếng Việt", "日本語", "Р�
 static CURRENT: AtomicU8 = AtomicU8::new(0);
 
 /// Shows the interface in language `id` ([`LANGUAGES`]); an unknown one is English.
-pub fn set(id: u8) {
+/// Returns whether that changed it.
+pub fn set(id: u8) -> bool {
     let known = usize::from(id) < LANGUAGES.len();
-    CURRENT.store(if known { id } else { 0 }, Ordering::Relaxed);
+    let id = if known { id } else { 0 };
+    CURRENT.swap(id, Ordering::Relaxed) != id
 }
+
+/// Japanese, in [`LANGUAGES`].
+pub const JAPANESE: u8 = 2;
 
 /// `label` in the current language.
 pub fn tr(label: &str) -> &str {
@@ -148,7 +153,10 @@ mod tests {
 
     #[test]
     fn labels_translate_and_unknown_ones_stay_english() {
-        assert!(TABLE.windows(2).all(|w| w[0].0 < w[1].0), "sorted, no twice");
+        assert!(
+            TABLE.windows(2).all(|w| w[0].0 < w[1].0),
+            "sorted, no twice"
+        );
         assert_eq!(lookup("SETTINGS", 0), "SETTINGS");
         assert_eq!(lookup("SETTINGS", 1), "CÀI ĐẶT");
         assert_eq!(lookup("SETTINGS", 2), "設定");

@@ -197,7 +197,8 @@ impl OnDisk {
         let at = |e: io::Error| format!("{name}: {e}");
         let archive = std::fs::File::open(&self.path).map_err(at)?;
         let bytes = zip::stream(&archive, self.listed(name).map_err(at)?).map_err(at)?;
-        super::read_limited(bytes, MAX_FILE_BYTES).map_err(|e| format!("{name}: {e}"))
+        super::read_limited(bytes, super::read_limit(Path::new(name)))
+            .map_err(|e| format!("{name}: {e}"))
     }
 
     /// Writes its file `name` into `out` as it streams from `archive`, this archive's file.
@@ -643,7 +644,12 @@ impl ProjectFiles {
         let (name, source) = (name.into_owned(), path.to_string_lossy().into_owned());
         if matches!(
             self.pick.take(),
-            Some(super::Pick::Sample | super::Pick::Midi | super::Pick::Program)
+            Some(
+                super::Pick::Sample
+                    | super::Pick::Midi
+                    | super::Pick::Program
+                    | super::Pick::SoundFont
+            )
         ) {
             let Some(dir) = self.import_dir.take() else {
                 return self.fail(IMPORT_FAILED, path.display().to_string());

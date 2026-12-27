@@ -18,6 +18,7 @@ mod inst_rows;
 mod inst_tests;
 mod instruments;
 mod lemon;
+mod melon;
 mod modulator;
 #[cfg(test)]
 mod spec_rows;
@@ -42,6 +43,8 @@ pub use half_time::MODULE as HALF_TIME;
 pub(crate) use instruments::GMSYNTH_WAVESHAPES;
 /// Lemon Studio's reverb and limiter, Honeydew's own effects (`honeydew_audio::lemon`).
 pub use lemon::MODULES as LEMON_MODULES;
+/// WL Studio's own effects (`honeydew_audio::melon`).
+pub use melon::MODULES as MELON_MODULES;
 /// The Modulator, Honeydew's own effect (`honeydew_audio::modulator`).
 pub use modulator::MODULE as MODULATOR;
 
@@ -319,6 +322,7 @@ pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
         .chain(&PLUGINS)
         .chain(&LEMON_MODULES)
         .chain([&DYNAMIC_EQ, &MODULATOR, &DE_ESSER, &DENOISE, &HALF_TIME])
+        .chain(&MELON_MODULES)
         .find(|m| m.id == id)
 }
 

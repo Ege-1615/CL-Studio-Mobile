@@ -475,7 +475,10 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
             (honeydew_audio::denoise::DENOISE, fx::denoise::panel()),
             (honeydew_audio::half_time::HALF_TIME, fx::half_time::panel()),
         ];
-        fx.chain(inst).chain(lemon).collect()
+        fx.chain(inst)
+            .chain(lemon)
+            .chain(fx::melon::panels())
+            .collect()
     });
     PANELS.iter().find(|(id, _)| *id == type_id).map(|(_, p)| p)
 }

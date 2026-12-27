@@ -39,13 +39,13 @@ impl Bridge {
         let token = crate::settings::load_mcp_token()
             .or_else(|| std::env::var("HONEYDEW_CONTROL_TOKEN").ok())?;
         if token.len() < 24 {
-            eprintln!("Honeydew control disabled: the MCP token needs at least 24 characters");
+            eprintln!("WL Studio control disabled: the MCP token needs at least 24 characters");
             return None;
         }
         let listener = match TcpListener::bind(("127.0.0.1", port)) {
             Ok(listener) => listener,
             Err(err) => {
-                eprintln!("Honeydew control disabled: cannot bind loopback port {port}: {err}");
+                eprintln!("WL Studio control disabled: cannot bind loopback port {port}: {err}");
                 return None;
             }
         };
@@ -77,7 +77,7 @@ impl Bridge {
                 }
             })
             .ok()?;
-        eprintln!("Honeydew control enabled on 127.0.0.1:{port}");
+        eprintln!("WL Studio control enabled on 127.0.0.1:{port}");
         Some(Self {
             requests,
             shutdown,
@@ -124,12 +124,12 @@ fn serve(stream: &mut TcpStream, token: &str, tx: &Sender<Request>, ctx: &egui::
         .remove("token");
     let (reply, receive) = mpsc::channel();
     if tx.send(Request { value, reply }).is_err() {
-        return json!({"error": "Honeydew closed"});
+        return json!({"error": "WL Studio closed"});
     }
     ctx.request_repaint();
     receive
         .recv_timeout(Duration::from_secs(3))
-        .unwrap_or_else(|_| json!({"error": "Honeydew did not respond"}))
+        .unwrap_or_else(|_| json!({"error": "WL Studio did not respond"}))
 }
 
 #[derive(Deserialize)]

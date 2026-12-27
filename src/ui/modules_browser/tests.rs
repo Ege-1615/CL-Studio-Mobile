@@ -78,6 +78,17 @@ const SPEC: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "WL STUDIO",
+        &[
+            "Backspin",
+            "Juicer",
+            "Rind Crusher",
+            "Seed Stutter",
+            "Slice Pump",
+            "Vine Ring",
+        ],
+    ),
+    (
         "NOTE EFFECT",
         &[
             "Arpeggiator",
@@ -155,6 +166,7 @@ fn the_list_is_the_spec_table() {
             "LEVEL",
             "FILTER",
             "MISC",
+            "WL STUDIO",
             "NOTE EFFECT",
             "LEMON STUDIO"
         ]
@@ -178,6 +190,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
     let current: Vec<u16> = (params::modules().chain(&params::LEMON_MODULES))
         .chain([&params::DYNAMIC_EQ, &params::MODULATOR])
         .chain([&params::DE_ESSER, &params::DENOISE, &params::HALF_TIME])
+        .chain(&params::MELON_MODULES)
         .filter(|m| !m.legacy)
         .map(|m| m.id)
         .collect();
@@ -962,6 +975,13 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "De-esser",
             "Denoise",
             "Half Time",
+            // WL Studio's: 1020 … 1025.
+            "Rind Crusher",
+            "Seed Stutter",
+            "Slice Pump",
+            "Vine Ring",
+            "Juicer",
+            "Backspin",
             "Lemon Balance",
             "Lemon Chorus",
             "Lemon Delay",

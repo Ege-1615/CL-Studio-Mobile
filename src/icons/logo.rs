@@ -86,7 +86,7 @@ mod tests {
     #[test]
     fn every_rasterisation_is_a_white_mask_of_the_silhouette() {
         // The in-app logo is the one-colour silhouette (`honeydew-mono.svg`), white on transparency so that the draw's
-        // tint is its colour; the coloured melon has no white pixel.
+        // tint is its colour; the coloured wedge has no all-white image.
         for (n, png) in PNGS {
             let image = decode_rgba(png, [n, n]).unwrap();
             let px = &image.pixels;
@@ -95,9 +95,9 @@ mod tests {
                 [r, g, b] == [255; 3] || a == 0
             });
             assert!(white, "honeydew-mono-{n}.png");
-            let opaque = px.iter().filter(|c| c.a() == 255).count();
+            let opaque = px.iter().filter(|c| c.a() > 127).count();
             assert!(
-                opaque > px.len() / 4,
+                opaque > px.len() / 5,
                 "honeydew-mono-{n}.png: {opaque} opaque"
             );
             assert!(

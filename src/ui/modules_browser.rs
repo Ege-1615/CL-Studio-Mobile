@@ -154,7 +154,7 @@ fn sections() -> Vec<(Option<&'static str>, Vec<Entry>)> {
 
 /// The Modules sections, in order. The first group has no header. Ids by display name; where a name is shared
 /// (Reverb, Limiter, Autoduck) the current, non-legacy id.
-const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
+const SECTIONS: [(Option<&str>, &[Entry]); 8] = [
     (None, &[Entry::Paste, Entry::RackPreset, Entry::Instrument]),
     (
         Some("SYNTH"),
@@ -219,6 +219,17 @@ const SECTIONS: [(Option<&str>, &[Entry]); 7] = [
             M(46),
             M(24),
             M(43),
+        ],
+    ),
+    (
+        Some("WL STUDIO"),
+        &[
+            M(honeydew_audio::melon::REVERSE),
+            M(honeydew_audio::melon::JUICE),
+            M(honeydew_audio::melon::CRUSH),
+            M(honeydew_audio::melon::STUTTER),
+            M(honeydew_audio::melon::PUMP),
+            M(honeydew_audio::melon::RING),
         ],
     ),
     (Some("NOTE EFFECT"), &[M(51), M(47), M(49), M(50), M(48)]),

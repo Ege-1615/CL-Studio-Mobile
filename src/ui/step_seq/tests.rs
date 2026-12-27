@@ -1944,7 +1944,7 @@ fn headers_span_the_pitch_and_their_lines_sit_on_the_middle_and_half_a_u_below()
 fn no_header_line_is_clipped_at_2_u() {
     // With the app's font, twelve rows: at 2 U both lines of every header in view fit inside it.
     let mut rig = Rig::new(pattern());
-    crate::fonts::install(&rig.ctx);
+    crate::fonts::install(&rig.ctx, false);
     rig.kit = twelve();
     rig.frame(vec![]);
     rig.frame(vec![]);

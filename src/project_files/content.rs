@@ -280,6 +280,50 @@ fn library_file(path: &ContentPath) -> Option<PathBuf> {
 
 /// [`ProjectFiles::resolve`] for the roots `user` and `content` (the content folder; none on the web): all it needs of
 /// the files, so that a worker thread can own them ([`crate::sample_cache::disk_reader`]).
+/// Where the sample `path` of a DW program really is when it is not in the folder named after the program, which is
+/// where programs look (WL Studio): that folder in another case or without the ` (2)` an import added to the program,
+/// beside the program, or in another folder beside it. `None` when `path` is there, when no program goes with it, or
+/// when the sample is nowhere near.
+fn zone_nearby(path: &Path) -> Option<PathBuf> {
+    if path.is_file() {
+        return None;
+    }
+    let (folder, name) = (path.parent()?, path.file_name()?.to_str()?);
+    let (dir, program) = (folder.parent()?, folder.file_name()?.to_str()?);
+    let is_program = |ext: &str| dir.join(format!("{program}.{ext}")).is_file();
+    if !["dwp", "DWP", "Dwp"].iter().any(|ext| is_program(ext)) {
+        return None;
+    }
+    let find = |dir: &Path, want: &dyn Fn(&str) -> bool| {
+        let mut found = (std::fs::read_dir(dir).ok()?.flatten())
+            .filter(|e| e.file_name().to_str().is_some_and(want))
+            .map(|e| e.path())
+            .collect::<Vec<_>>();
+        found.sort();
+        Some(found)
+    };
+    let same = |a: &str| a.eq_ignore_ascii_case(name);
+    let file_in = |dir: &Path| find(dir, &same)?.into_iter().find(|p| p.is_file());
+    // `Keys (2)` was imported as `Keys`.
+    let plain = program
+        .rsplit_once(" (")
+        .filter(|(_, n)| {
+            n.strip_suffix(')')
+                .is_some_and(|n| n.parse::<u32>().is_ok())
+        })
+        .map_or(program, |(plain, _)| plain);
+    let named = |a: &str| a.eq_ignore_ascii_case(program) || a.eq_ignore_ascii_case(plain);
+    let own = find(dir, &named).unwrap_or_default();
+    if let Some(found) = own.iter().find_map(|d| file_in(d)) {
+        return Some(found);
+    }
+    if let Some(found) = file_in(dir) {
+        return Some(found);
+    }
+    let folders = find(dir, &|a| !a.starts_with('.')).unwrap_or_default();
+    (folders.iter().take(500).filter(|d| d.is_dir())).find_map(|d| file_in(d))
+}
+
 pub(crate) fn resolve_in(
     user: Option<&Path>,
     content: Option<&Path>,
@@ -319,7 +363,7 @@ pub(crate) fn resolve_in(
     let content = match root {
         ContentRoot::App => dir,
         _ if content.is_some_and(|dir| in_content_folder(dir, &path)) => content?.to_owned(),
-        _ => return Some(path),
+        _ => return Some(zone_nearby(&path).unwrap_or(path)),
     };
     // ponytail: checked, then read (a link swapped in between is followed); open the canonical path if that matters.
     let real = path.canonicalize().ok()?;
@@ -368,6 +412,42 @@ pub(crate) mod tests {
             root: ContentRoot::User,
             relative: relative.into(),
         }
+    }
+
+    /// A DW program's samples are found in its folder, also in another case or without an import's ` (2)`, beside it,
+    /// and in a folder beside it; a plain missing file is not looked for.
+    #[test]
+    fn a_dw_programs_samples_are_found_near_it() {
+        let user = std::env::temp_dir().join(format!("wl-zones-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&user);
+        let put = |rel: &str| {
+            let path = user.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"x").unwrap();
+            path
+        };
+        for program in ["A/Keys.dwp", "B/Keys (2).dwp", "C/Keys.dwp", "D/Keys.dwp"] {
+            put(program);
+        }
+        let own = put("A/Keys/C4.wav");
+        let numbered = put("B/Keys/c4.WAV");
+        let beside = put("C/C4.wav");
+        let other = put("D/Samples/C4.wav");
+        put("E/Samples/C4.wav");
+        let at = |rel: &str| {
+            let path = ContentPath::Shorthand {
+                root: ContentRoot::User,
+                relative: rel.into(),
+            };
+            resolve_in(Some(&user), None, &path).unwrap()
+        };
+        assert_eq!(at("A/Keys/C4.wav"), own);
+        assert_eq!(at("B/Keys (2)/C4.wav"), numbered);
+        assert_eq!(at("C/Keys/C4.wav"), beside);
+        assert_eq!(at("D/Keys/C4.wav"), other);
+        assert_eq!(at("D/Keys/None.wav"), user.join("D/Keys/None.wav"));
+        assert_eq!(at("E/Keys/C4.wav"), user.join("E/Keys/C4.wav"));
+        std::fs::remove_dir_all(&user).unwrap();
     }
 
     #[test]

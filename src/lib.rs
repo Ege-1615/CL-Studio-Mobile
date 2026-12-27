@@ -41,8 +41,13 @@ pub mod zip;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod update;
 
-/// Display name, used for the window title, and the name of the app's data and settings folders.
-pub const APP_NAME: &str = "Honeydew";
+/// Display name (WaterLemon Studio), used for the window title, and the name of the desktop app's data and settings
+/// folders.
+pub const APP_NAME: &str = "WL Studio";
+
+/// The name of the app's own folder inside a phone's private storage. It keeps Honeydew's name there, where nobody sees
+/// it, so that an update finds the settings and songs of the version before the rename.
+pub const DATA_NAME: &str = if cfg!(mobile) { "Honeydew" } else { APP_NAME };
 
 /// The app's former name: its data and settings folders, and its web storage keys, were named after it.
 pub const LEGACY_APP_NAME: &str = "Studio";

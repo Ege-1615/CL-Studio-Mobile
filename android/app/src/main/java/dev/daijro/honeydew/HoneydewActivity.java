@@ -1,7 +1,9 @@
 package dev.daijro.honeydew;
 
 import android.Manifest;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
+import android.app.ApplicationExitInfo;
 import android.app.NativeActivity;
 import android.content.ClipData;
 import android.content.Intent;
@@ -91,14 +93,78 @@ public final class HoneydewActivity extends NativeActivity {
         onDisplayDpi(getResources().getDisplayMetrics().xdpi);
         super.onCreate(state);
         hideSystemBars();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) logExits();
         getSystemService(AudioManager.class).registerAudioDeviceCallback(outputs, null);
         // Back goes to the app (Android 13 and up; older ones send it as a key): it closes the topmost message, popup
-        // or panel, and with none open it asks "Exit Honeydew?" (#147; see quit). Without it Android 16 left the app
+        // or panel, and with none open it asks "Exit WL Studio?" (#147; see quit). Without it Android 16 left the app
         // with a message open.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
                     android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, HoneydewActivity::onBack);
         }
+    }
+
+    // Why Android ended the app the times before (a native crash, no answer, no memory left), each once, in the crash log
+    // of the user folder (WL Studio; Rust `android::log_panics` writes its panics there too). Best effort, off the UI
+    // thread.
+    @android.annotation.TargetApi(Build.VERSION_CODES.R)
+    private void logExits() {
+        new Thread(() -> {
+            try {
+                android.content.SharedPreferences kept = getSharedPreferences("crash-log", MODE_PRIVATE);
+                long last = kept.getLong("last", 0), newest = last;
+                File dir = getExternalFilesDir(null);
+                if (dir == null) return;
+                StringBuilder log = new StringBuilder();
+                for (ApplicationExitInfo exit : getSystemService(ActivityManager.class)
+                        .getHistoricalProcessExitReasons(getPackageName(), 0, 8)) {
+                    if (exit.getTimestamp() <= last) continue;
+                    newest = Math.max(newest, exit.getTimestamp());
+                    String why;
+                    switch (exit.getReason()) {
+                        case ApplicationExitInfo.REASON_ANR: why = "not responding"; break;
+                        case ApplicationExitInfo.REASON_CRASH: why = "Java crash"; break;
+                        case ApplicationExitInfo.REASON_CRASH_NATIVE: why = "native crash"; break;
+                        case ApplicationExitInfo.REASON_LOW_MEMORY: why = "out of memory"; break;
+                        case ApplicationExitInfo.REASON_SIGNALED: why = "ended by signal " + exit.getStatus(); break;
+                        case ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE: why = "too much CPU or memory"; break;
+                        default: continue;
+                    }
+                    log.append("--- ").append(new java.util.Date(exit.getTimestamp())).append(": ").append(why)
+                            .append(", memory ").append(exit.getPss() / 1024).append(" MB, ")
+                            .append(Build.MODEL).append(", Android ").append(Build.VERSION.RELEASE).append('\n')
+                            .append(exit.getDescription()).append('\n');
+                    try (InputStream in = exit.getTraceInputStream()) {
+                        if (in != null) printable(in, log);
+                    }
+                }
+                if (log.length() > 0) {
+                    try (OutputStream out = new FileOutputStream(new File(dir, "WL Studio crash log.txt"), true)) {
+                        out.write(log.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                }
+                kept.edit().putLong("last", newest).apply();
+            } catch (IOException | RuntimeException ignored) {
+            }
+        }).start();
+    }
+
+    // The texts of at least 4 characters in `in`, one a line, up to 100 000 characters: a native crash's trace is binary.
+    private static void printable(InputStream in, StringBuilder log) throws IOException {
+        byte[] block = new byte[8192];
+        StringBuilder run = new StringBuilder();
+        int start = log.length();
+        for (int n; (n = in.read(block)) > 0 && log.length() - start < 100_000; ) {
+            for (int i = 0; i < n; i++) {
+                if (block[i] >= ' ' && block[i] < 127) {
+                    run.append((char) block[i]);
+                } else {
+                    if (run.length() >= 4) log.append(run).append('\n');
+                    run.setLength(0);
+                }
+            }
+        }
+        if (run.length() >= 4) log.append(run).append('\n');
     }
 
     // Wired, USB or Bluetooth headphones. A Bluetooth headset's own mic needs a call link (SCO), so recording keeps
@@ -613,7 +679,7 @@ public final class HoneydewActivity extends NativeActivity {
         return name == null ? "" : name.replace('/', '_').replace('\\', '_').replace('\0', '_');
     }
 
-    // Exit (#147, Rust `android::quit`): the app closed (Back's "Exit Honeydew?", after the song's autosave) or failed to
+    // Exit (#147, Rust `android::quit`): the app closed (Back's "Exit WL Studio?", after the song's autosave) or failed to
     // start, so the activity finishes with its task, and the process ends once it is destroyed: the app thread starts
     // once per process (winit makes one event loop per process), so a cached process could not start the app again.
     // The focus the finish takes away ends the app thread's loop; should it not, the process ends 3 s later anyway,

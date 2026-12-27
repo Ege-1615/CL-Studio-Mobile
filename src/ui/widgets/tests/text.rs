@@ -152,7 +152,7 @@ fn truncation_with_the_app_font_keeps_every_character_that_fits() {
     // The app font is scaled by a `FontTweak`: the per-character widths of the fit must be too.
     let font = metrics().font_id(FontSize::Pt10);
     let ctx = Context::default();
-    crate::fonts::install(&ctx);
+    crate::fonts::install(&ctx, false);
     let mut boxes = Vec::new();
     for _ in 0..2 {
         let output = ctx.run(RawInput::default(), |ctx| {

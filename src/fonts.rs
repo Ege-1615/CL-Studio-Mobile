@@ -10,7 +10,7 @@ use eframe::egui;
 
 /// Makes the app font the first `Proportional` font, and draws every `Proportional` font at the app font's em.
 #[cfg(has_app_font)]
-pub fn install(ctx: &egui::Context) {
+pub fn install(ctx: &egui::Context, with_japanese: bool) {
     use std::sync::Arc;
 
     const NAME: &str = "OpenSans_SemiCondensed-SemiBold";
@@ -42,7 +42,7 @@ pub fn install(ctx: &egui::Context) {
         .or_default()
         .insert(0, NAME.to_owned());
     // Japanese: the system's own font, last, so it draws only what the others lack.
-    if let Some(font) = japanese() {
+    if let Some(font) = with_japanese.then(japanese).flatten() {
         const JAPANESE: &str = "system-japanese";
         fonts.font_data.insert(JAPANESE.to_owned(), Arc::new(font));
         for family in fonts.families.values_mut() {
@@ -81,7 +81,7 @@ fn japanese() -> Option<egui::FontData> {
 
 /// No app font available: keep egui's defaults.
 #[cfg(not(has_app_font))]
-pub fn install(_ctx: &egui::Context) {}
+pub fn install(_ctx: &egui::Context, _with_japanese: bool) {}
 
 #[cfg(all(test, has_app_font))]
 mod tests {
@@ -92,7 +92,7 @@ mod tests {
     /// A context with the app font at `ppp`; `f` runs inside a frame (the second: the first loads the fonts).
     fn with_fonts<R>(ppp: f32, mut f: impl FnMut(&Context) -> R) -> (Context, egui::FullOutput, R) {
         let ctx = Context::default();
-        super::install(&ctx);
+        super::install(&ctx, false);
         let mut raw = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 100.0))),
             ..Default::default()
@@ -132,7 +132,7 @@ mod tests {
     fn glyph_box(app_font: bool, text: &str, size: f32) -> (f32, egui::Vec2) {
         let ctx = Context::default();
         if app_font {
-            super::install(&ctx);
+            super::install(&ctx, false);
         }
         let _ = ctx.run(egui::RawInput::default(), |_| {});
         let mut out = None;

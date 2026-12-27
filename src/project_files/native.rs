@@ -344,7 +344,11 @@ pub(super) fn open_path(path: PathBuf, accept: &[&str]) -> FileEvent {
     let named = Path::new(path.file_name().unwrap_or_default());
     let copied = file_kind(&path).is_none() && import_folder(named).is_some();
     let unread = copied || file_kind(&path) == Some(FileKind::Archive);
-    if unread && len > MAX_FILE_BYTES {
+    let whole = match file_kind(&path) {
+        Some(FileKind::Archive) => super::STREAM_ABOVE,
+        _ => MAX_FILE_BYTES,
+    };
+    if unread && len > whole {
         return match len <= MAX_IMPORT_BYTES {
             true => FileEvent::Picked(path),
             false => {
@@ -394,7 +398,7 @@ fn with_extension(path: PathBuf, ext: &str) -> PathBuf {
 /// The whole file, up to [`MAX_FILE_BYTES`]. Errors carry the popup title.
 fn read(path: &Path) -> Result<Vec<u8>, (&'static str, String)> {
     let file = File::open(path).map_err(|e| (OPEN_FAILED, e.to_string()))?;
-    read_file_limited(file, MAX_FILE_BYTES).map_err(|e| (READ_FAILED, e))
+    read_file_limited(file, super::read_limit(path)).map_err(|e| (READ_FAILED, e))
 }
 
 #[cfg(all(test, not(target_os = "android")))]

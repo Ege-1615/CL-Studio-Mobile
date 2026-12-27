@@ -141,6 +141,9 @@ fn audio_gesture(input: &egui::InputState, on_release: bool) -> bool {
 }
 
 pub struct HoneydewApp {
+    /// Android: the frames in a row a panic ended ([`eframe::App::update`]).
+    #[cfg(target_os = "android")]
+    lost_frames: u32,
     /// The SETTINGS values: the theme, UI scale, keyboard labels and meters follow them.
     settings: Settings,
     /// What `storage` holds: the settings as last saved.
@@ -457,6 +460,8 @@ impl HoneydewApp {
             settings.mcp_token = token;
         }
         let mut app = Self {
+            #[cfg(target_os = "android")]
+            lost_frames: 0,
             theme: settings.theme(),
             routing: storage.as_deref().map(Routing::load).unwrap_or_default(),
             settings_saved: settings.clone(),
@@ -2055,7 +2060,7 @@ fn repaint_playing(ctx: &egui::Context, begun: os_plugkit::time::Instant, phone:
 
 /// One-time egui setup: the app font, and no built-in keyboard zoom (the UI scale replaces it).
 fn setup_context(ctx: &egui::Context) {
-    fonts::install(ctx);
+    fonts::install(ctx, false);
     ctx.options_mut(|o| o.zoom_with_keyboard = false);
 }
 
@@ -2065,9 +2070,31 @@ impl eframe::App for HoneydewApp {
         crate::android_text::begin_frame(ctx);
         let sound_mode = self.settings.sound_mode;
         let low_latency = self.settings.low_latency;
-        self.frame(ctx, |song, samples| {
+        let open = |song: &Song, samples: &SampleCache| {
             open_device_with_mode(song, samples, buffer_mode(sound_mode, low_latency))
-        });
+        };
+        // WL Studio: on Android a panic in a frame would end the app and lose the song. The frame is given up instead,
+        // the song autosaved and the panic logged (`android::log_panics`); one that comes back in each of ten frames in
+        // a row still ends it.
+        #[cfg(target_os = "android")]
+        {
+            let frame = std::panic::AssertUnwindSafe(|| self.frame(ctx, open));
+            match std::panic::catch_unwind(frame) {
+                Ok(()) => self.lost_frames = 0,
+                Err(panic) => {
+                    self.lost_frames += 1;
+                    if self.lost_frames >= 10 {
+                        std::panic::resume_unwind(panic);
+                    }
+                    if self.lost_frames == 1 {
+                        self.files.autosave(self.song.clone());
+                    }
+                    ctx.request_repaint();
+                }
+            }
+        }
+        #[cfg(not(target_os = "android"))]
+        self.frame(ctx, open);
         #[cfg(target_os = "android")]
         crate::android_text::end_frame(ctx);
         #[cfg(target_os = "ios")]
@@ -2298,7 +2325,10 @@ impl HoneydewApp {
             .map_or_else(Vec::new, |s| s.sounding.clone());
         // Once per frame; screens take it by reference.
         let metrics = Metrics::new(ctx, self.settings.ui_scale);
-        crate::i18n::set(self.settings.language);
+        if crate::i18n::set(self.settings.language) {
+            // The Japanese font is some 20 MB: loaded only while the app speaks Japanese.
+            fonts::install(ctx, self.settings.language == crate::i18n::JAPANESE);
+        }
         crate::ui::anim::set_mode(ctx, self.settings.animations, self.settings.inertia);
         crate::ui::widgets::set_value_bubble(ctx, self.settings.value_bubble);
         // As the frame starts; the settings tab edits `self.settings` meanwhile.

@@ -626,11 +626,53 @@ pub fn asset_bytes(path: &str, limit: usize) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// The crash log in the user folder, which the Files app shows (WL Studio): each panic, and what Android says ended the
+/// app the times before (`HoneydewActivity.logExits`).
+const CRASH_LOG: &str = "WL Studio crash log.txt";
+
+/// Writes every panic to [`CRASH_LOG`] too, with where it happened and how it got there.
+fn log_panics() {
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        before(info);
+        // Not through the activity lock: the panic may hold it.
+        let dir = ACTIVITY.try_lock().ok().and_then(|app| {
+            let app = app.as_ref()?;
+            app.external_data_path()
+                .or_else(|| app.internal_data_path())
+        });
+        let Some(dir) = dir else { return };
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join(CRASH_LOG));
+        if let Ok(mut file) = file {
+            use std::io::Write;
+            // A decoder that panics over and over must not fill the phone.
+            if file.metadata().is_ok_and(|m| m.len() > 4 << 20) {
+                return;
+            }
+            let thread = std::thread::current();
+            let _ = writeln!(
+                file,
+                "--- version {} panic in {}: {info}\n{}",
+                env!("CARGO_PKG_VERSION"),
+                thread.name().unwrap_or("a thread"),
+                std::backtrace::Backtrace::force_capture()
+            );
+        }
+    }));
+}
+
 /// Called by android-activity's NativeActivity glue, on its app thread.
 #[unsafe(no_mangle)]
 fn android_main(app: AndroidApp) {
     crate::android_text::reset();
-    *ACTIVITY.lock().expect("activity lock") = Some(app.clone());
+    *ACTIVITY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(app.clone());
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(log_panics);
     if let Some(index) = asset_bytes(
         "content/index.json",
         crate::content::bundle::MAX_INDEX_BYTES,
@@ -649,11 +691,13 @@ fn android_main(app: AndroidApp) {
         options,
         Box::new(|cc| Ok(Box::new(crate::app::HoneydewApp::new(cc)))),
     ) {
-        eprintln!("Honeydew could not start: {err}");
+        eprintln!("WL Studio could not start: {err}");
     }
     quit();
     crate::android_text::reset();
-    *ACTIVITY.lock().expect("activity lock") = None;
+    *ACTIVITY
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
 }
 
 /// [`with_activity`] for a call that blocks (a download): the activity lock is not held through it, and a global

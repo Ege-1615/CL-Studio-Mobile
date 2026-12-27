@@ -1284,7 +1284,7 @@ mod tests {
             let m = Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE);
             let area = Rect::from_min_size(Pos2::ZERO, vec2(m.u(16.0), m.u(18.0)));
             let ctx = egui::Context::default();
-            crate::fonts::install(&ctx);
+            crate::fonts::install(&ctx, false);
             let mut raw = egui::RawInput {
                 screen_rect: Some(area),
                 ..Default::default()

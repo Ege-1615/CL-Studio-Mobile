@@ -821,12 +821,12 @@ fn move_files(
 /// folder is unknown or not an absolute path.
 #[cfg(target_os = "android")]
 pub fn app_data_dir() -> Option<PathBuf> {
-    Some(crate::android::data_dir()?.join(crate::APP_NAME))
+    Some(crate::android::data_dir()?.join(crate::DATA_NAME))
 }
 
 #[cfg(target_os = "ios")]
 pub fn app_data_dir() -> Option<PathBuf> {
-    Some(crate::ios::data_dir()?.join(crate::APP_NAME))
+    Some(crate::ios::data_dir()?.join(crate::DATA_NAME))
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
@@ -1083,12 +1083,12 @@ impl SongLibrary for NativeLibrary {
     }
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-        use crate::project_files::{MAX_FILE_BYTES, read_file_limited};
+        use crate::project_files::{read_file_limited, read_limit};
         // ponytail: checked, then opened (a link swapped in between is followed); O_NOFOLLOW if that matters.
         if std::fs::symlink_metadata(path)?.is_symlink() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "a link"));
         }
-        read_file_limited(std::fs::File::open(path)?, MAX_FILE_BYTES).map_err(io::Error::other)
+        read_file_limited(std::fs::File::open(path)?, read_limit(path)).map_err(io::Error::other)
     }
 
     /// Writes the song whole or not at all ([`write_atomic`](crate::project_files::write_atomic)). A song that is a
@@ -2306,15 +2306,15 @@ mod tests {
         assert_eq!(dir(&[("HOME", "")]), None);
         assert_eq!(
             dir(&[("HOME", "/h")]),
-            Some(PathBuf::from("/h/.local/share/honeydew"))
+            Some(PathBuf::from("/h/.local/share/wl studio"))
         );
         assert_eq!(
             dir(&[("XDG_DATA_HOME", "/d"), ("HOME", "/h")]),
-            Some(PathBuf::from("/d/honeydew"))
+            Some(PathBuf::from("/d/wl studio"))
         );
         assert_eq!(
             dir(&[("XDG_DATA_HOME", "rel"), ("HOME", "/h")]),
-            Some(PathBuf::from("/h/.local/share/honeydew"))
+            Some(PathBuf::from("/h/.local/share/wl studio"))
         );
         // The documents folder: `user-dirs.dirs`' one (not the home folder itself), else `~/Documents`.
         let docs = |vars, dirs: &'static str| {
@@ -2343,7 +2343,7 @@ mod tests {
         std::fs::write(old.join("A.flm"), b"song").unwrap();
         let var = |key: &str| (key == "XDG_DATA_HOME").then(|| data.clone().into_os_string());
         let dir = app_data_dir_from(var, crate::migrate_legacy_dir).unwrap();
-        assert_eq!(dir, data.join("honeydew"));
+        assert_eq!(dir, data.join("wl studio"));
         let song = dir.join(SONGS_FOLDER).join("A.flm");
         assert_eq!(std::fs::read(song).unwrap(), b"song");
         assert!(!data.join("studio").exists());
@@ -2357,7 +2357,7 @@ mod tests {
         assert_eq!(dir.parent(), user_dir().as_deref(), "{dir:?}");
         assert!(dir.ends_with(SONGS_FOLDER), "{dir:?}");
         let app = dir.parent().unwrap().to_string_lossy().to_lowercase();
-        assert!(app.contains("honeydew"), "{dir:?}");
+        assert!(app.contains("wl studio"), "{dir:?}");
     }
 
     /// Every file below `dir`, relative to it, sorted; a folder holding nothing as `<folder>/`.

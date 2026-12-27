@@ -1486,7 +1486,7 @@ pub(crate) mod web {
         let checkpoint = move || -> Result<Uint8Array, JsValue> {
             let app = app
                 .app_mut::<HoneydewApp>()
-                .ok_or("Honeydew is not running")?;
+                .ok_or("WL Studio is not running")?;
             Ok(app.live_checkpoint().map_err(error)?.as_slice().into())
         };
         set(

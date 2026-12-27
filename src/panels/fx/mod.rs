@@ -55,6 +55,7 @@ pub(super) mod denoise;
 pub(super) mod dynamic_eq;
 pub(super) mod half_time;
 pub(super) mod lemon;
+pub(super) mod melon;
 pub(super) mod modulator;
 
 modules! {

@@ -1,6 +1,6 @@
-# Builds an installable, debug-signed APK (64-bit and 32-bit ARM) and keeps it as the run's artifact. It needs no
+# Builds the Windows app (which hosts VST3 and VST2 plugins) and an installable, debug-signed APK (64-bit and 32-bit ARM) and keeps it as the run's artifact. It needs no
 # secrets: it runs on each push to `android-build`, or from the repository's Actions tab. The APK carries no sounds; the app offers to download them.
-name: Android APK
+name: WL Studio
 on:
   workflow_dispatch:
   push:
@@ -44,4 +44,26 @@ jobs:
         with:
           name: android-apk
           path: target/honeydew-android-*.apk
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.91.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows
+      - run: cargo build --release --locked --bin honeydew-native
+      - name: Package
+        shell: bash
+        run: |
+          mkdir -p "WL Studio"
+          cp target/release/honeydew-native.exe "WL Studio/WL Studio.exe"
+          cp LICENSE THIRD_PARTY_NOTICES.md "WL Studio/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: WL Studio
           if-no-files-found: error

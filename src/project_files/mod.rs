@@ -103,6 +103,23 @@ pub const MAX_FILE_BYTES: u64 = if cfg!(target_arch = "wasm32") {
 } else {
     512 << 20
 };
+/// The largest FL Studio project read (WL Studio): 2 GiB where the address space has room for it.
+pub const MAX_FLP_BYTES: u64 = if cfg!(target_pointer_width = "64") {
+    2 << 30
+} else {
+    MAX_FILE_BYTES
+};
+/// An archive larger than this opens streamed from disk (WL Studio; it was [`MAX_FILE_BYTES`]): read whole, a project's
+/// samples would all be in memory at once, and together past [`MAX_FILE_BYTES`] they were refused.
+pub const STREAM_ABOVE: u64 = 32 << 20;
+
+/// The most bytes of the project or sample file `path` read whole.
+pub(crate) fn read_limit(path: &Path) -> u64 {
+    match file_kind(path) {
+        Some(FileKind::Flp) => MAX_FLP_BYTES,
+        _ => MAX_FILE_BYTES,
+    }
+}
 /// The largest file an import takes unread (issue #91: 2.5 GiB): past [`MAX_FILE_BYTES`], a file a user folder takes
 /// is copied there from disk, never read whole ([`FileEvent::Picked`]).
 pub const MAX_IMPORT_BYTES: u64 = 2560 << 20;
@@ -188,6 +205,8 @@ pub enum Pick {
     Theme,
     /// An audio file or a DW program for the DW Sampler picker's `Import` ([`ProjectFiles::import_program`]).
     Program,
+    /// A SoundFont for the SoundFont picker's `Import` ([`ProjectFiles::import_soundfont`]).
+    SoundFont,
 }
 
 impl Pick {
@@ -219,6 +238,7 @@ impl Pick {
             Pick::Sample => &SAMPLE_EXTS,
             Pick::Midi => FileKind::Midi.extensions(),
             Pick::Theme => &["json"],
+            Pick::SoundFont => &[SF2_EXT, SFZ_EXT],
             Pick::Program => &["wav", "flac", "mp3", "ogg", DWP_EXT, SFZ_EXT],
         }
     }
@@ -674,7 +694,7 @@ impl ProjectFiles {
     /// whether the song had unsaved changes and its file's path ([`RECENT_HEAD`]), which a start restores
     /// ([`Self::restore_recent`]). Only on disk: where the session keeps copies (the web) there is none. A failure is
     /// logged.
-    fn autosave(&mut self, song: Song) {
+    pub(crate) fn autosave(&mut self, song: Song) {
         (self.recent_touched, self.recent_due) = (false, None);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1035,7 +1055,7 @@ impl ProjectFiles {
     fn streams(&self, path: &Path) -> bool {
         !self.copies
             && file_kind(path) == Some(FileKind::Archive)
-            && std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_FILE_BYTES)
+            && std::fs::metadata(path).is_ok_and(|m| m.len() > STREAM_ABOVE)
     }
 
     /// `path` is inside the songs folder, and not in the bin (the web's root, the empty path, holds it); anything is
@@ -1093,7 +1113,7 @@ impl ProjectFiles {
                 event if self.is_theme_export(&event) => self.theme_exported(event),
                 FileEvent::Opened(path, bytes) => {
                     opened = match self.pick.take() {
-                        Some(Pick::Sample | Pick::Midi | Pick::Program) => {
+                        Some(Pick::Sample | Pick::Midi | Pick::Program | Pick::SoundFont) => {
                             self.audio_imported(&path, bytes);
                             None
                         }
@@ -1147,7 +1167,10 @@ impl ProjectFiles {
                     self.save_failed(err);
                 }
                 FileEvent::Failed(title, err)
-                    if matches!(self.pick, Some(Pick::Sample | Pick::Midi | Pick::Program)) =>
+                    if matches!(
+                        self.pick,
+                        Some(Pick::Sample | Pick::Midi | Pick::Program | Pick::SoundFont)
+                    ) =>
                 {
                     self.import_failed(title, err);
                 }
@@ -1183,6 +1206,11 @@ impl ProjectFiles {
                 .is_some() =>
             {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let zones = samples::external_zones(&path, &bytes);
+                if !zones.is_empty() {
+                    self.import_program_alone(&path, bytes, &zones);
+                    return None;
+                }
                 let entry = Entry {
                     path: name.into_owned(),
                     data: bytes,
@@ -1354,7 +1382,7 @@ impl ProjectFiles {
             (None, Some(at)) if self.streams(at) => Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             (None, Some(at)) => match std::fs::File::open(at).map_err(|e| e.to_string()) {
-                Ok(f) => match read_file_limited(f, MAX_FILE_BYTES) {
+                Ok(f) => match read_file_limited(f, read_limit(at)) {
                     Ok(bytes) => bytes,
                     Err(err) => {
                         self.fail(READ_FAILED, format!("{}: {err}", at.display()));
@@ -1700,7 +1728,7 @@ pub(crate) fn replace_file(
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn read_file_limited(file: std::fs::File, max: u64) -> Result<Vec<u8>, String> {
     if file.metadata().is_ok_and(|m| m.len() > max) {
-        return Err(too_large());
+        return Err(format!("larger than {} MiB", max >> 20));
     }
     read_limited(file, max)
 }

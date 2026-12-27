@@ -116,8 +116,54 @@ impl ProjectFiles {
         let Some(dir) = self.import_dir.take() else {
             return self.fail(IMPORT_FAILED, path.display().to_string());
         };
-        if self.keep_audio(&dir, path, bytes).is_some() {
+        let zones = external_zones(path, &bytes);
+        if let Some(kept) = self.keep_audio(&dir, path, bytes) {
             self.flash = Some(IMPORTED.into());
+            self.zones_missing(&kept, &zones);
+        }
+    }
+
+    /// Says so when the DW program kept at `kept` came without the samples it plays, `zones` (WL Studio): a file picker
+    /// hands over the `.dwp` alone, and it would play nothing of its own.
+    pub(super) fn zones_missing(&mut self, kept: &Path, zones: &[String]) {
+        let folder = kept.with_extension("");
+        let missing = (zones.iter())
+            .filter(|name| {
+                self.user_shorthand(&folder.join(name))
+                    .and_then(|path| self.resolve(&path))
+                    .is_none_or(|path| !self.user_file_exists(&path))
+            })
+            .count();
+        if missing > 0 {
+            let name = super::stem(kept);
+            self.message = Some(vec![
+                format!(
+                    "{name}: {missing} of its {} samples are missing.",
+                    zones.len()
+                ),
+                "A .dwp file keeps its samples in a folder of the same name beside it.".into(),
+                "Use SONGS > Import > Import folder and choose the folder that holds both,".into(),
+                "or import them together as a .zip.".into(),
+            ]);
+        }
+    }
+
+    /// A DW program opened by itself from SONGS: kept in `My Instruments`, with a word on the samples it lacks.
+    pub(super) fn import_program_alone(&mut self, path: &Path, bytes: Vec<u8>, zones: &[String]) {
+        let Some(dir) = self.user_dir().map(|u| u.join(INSTRUMENTS_FOLDER)) else {
+            return self.fail(IMPORT_FAILED, path.display().to_string());
+        };
+        if let Some(kept) = self.keep_audio(&dir, path, bytes) {
+            self.flash = Some(IMPORTED.into());
+            self.zones_missing(&kept, zones);
+        }
+    }
+
+    /// The SoundFont picker's `Import` (WL Studio): [`Self::import_audio`] of a `.sf2` or `.sfz`, into `My SoundFonts`.
+    pub fn import_soundfont(&mut self) {
+        if let Some(dir) = self.soundfonts_dir() {
+            self.import_dir = Some(dir);
+            self.open_pick(Pick::SoundFont);
         }
     }
 
@@ -288,6 +334,22 @@ impl ProjectFiles {
     }
 }
 
+/// The sample files the DW program `bytes`, named `path`, plays from beside it, each once; none for any other file.
+pub(super) fn external_zones(path: &Path, bytes: &[u8]) -> Vec<String> {
+    if !(path.extension()).is_some_and(|e| e.eq_ignore_ascii_case(DWP_EXT)) {
+        return Vec::new();
+    }
+    let mut names: Vec<String> = (honeydew_audio::dwp::read(bytes)
+        .unwrap_or_default()
+        .into_iter())
+    .filter(|z| !z.embedded())
+    .filter_map(|z| z.file)
+    .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// Makes the user folder `user`'s own folders ([`MY_FOLDERS`]) where they are missing.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn make_user_folders(user: &Path) -> io::Result<()> {
@@ -385,6 +447,31 @@ mod tests {
     fn file(path: &Path) -> (String, PathBuf, bool) {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         (name, path.to_owned(), false)
+    }
+
+    /// A picked `.dwp` without its samples says which are missing; with none of its own to miss it says nothing.
+    #[test]
+    fn a_dw_program_imported_alone_names_its_missing_samples() {
+        let program = honeydew_audio::dwp::write(&[
+            (honeydew_audio::dwp::Zone::default(), "C4.wav", 10, false),
+            (honeydew_audio::dwp::Zone::default(), "C5.wav", 10, false),
+        ]);
+        let path = Path::new("Keys.dwp");
+        assert_eq!(external_zones(path, &program), ["C4.wav", "C5.wav"]);
+        assert!(external_zones(Path::new("Keys.wav"), &program).is_empty());
+        let mut files = ProjectFiles::with_provider(Box::new(MemFiles::default()));
+        files
+            .write_user_file(Path::new("My Instruments/Keys/C5.wav"), b"x".to_vec())
+            .unwrap();
+        files.import_program_alone(path, program.clone(), &external_zones(path, &program));
+        let message = files.message.take().expect("a message");
+        assert_eq!(message[0], "Keys: 1 of its 2 samples are missing.");
+        assert_eq!(
+            files
+                .read_user_file(Path::new("My Instruments/Keys.dwp"))
+                .unwrap(),
+            program
+        );
     }
 
     /// At start the user folder gets its eleven own folders where they are missing; what is there stays.

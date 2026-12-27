@@ -70,6 +70,8 @@ pub enum SoundFontAction {
         patches: Vec<Preset>,
         index: usize,
     },
+    /// `Import`: a SoundFont is to be picked and kept in `My SoundFonts`. The picker stays open.
+    Import,
     /// The SoundFont at `path` could not be read.
     Failed { path: PathBuf, error: Sf2Error },
 }
@@ -160,6 +162,17 @@ impl SoundFontPicker {
         self
     }
 
+    /// Offers `Import` where the files are listed.
+    pub fn with_import(mut self, import: bool) -> Self {
+        self.files = self.files.with_import(import);
+        self
+    }
+
+    /// Lists the files again (one was imported).
+    pub fn reload(&mut self) {
+        self.files.reload();
+    }
+
     /// Shows the picker over everything else, listing from `library`; call it every frame while it is open. Modal,
     /// and it takes Escape, as the preset picker does.
     pub fn show(
@@ -171,11 +184,9 @@ impl SoundFontPicker {
         let Some(open) = &mut self.open else {
             let path = match self.files.show(ctx, cx, library)? {
                 PickerAction::Pick(path) => path,
-                // `Default` is not listed, nor `Import` offered, and the files are no nested list.
-                PickerAction::Close
-                | PickerAction::Default
-                | PickerAction::Import
-                | PickerAction::Back => {
+                PickerAction::Import => return Some(SoundFontAction::Import),
+                // `Default` is not listed, and the files are no nested list.
+                PickerAction::Close | PickerAction::Default | PickerAction::Back => {
                     return Some(SoundFontAction::Close);
                 }
             };

@@ -189,7 +189,7 @@ mod message_tests {
 
     fn new_ctx() -> Context {
         let ctx = Context::default();
-        crate::fonts::install(&ctx);
+        crate::fonts::install(&ctx, false);
         ctx
     }
 

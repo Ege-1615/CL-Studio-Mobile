@@ -1,5 +1,6 @@
 <p align="center"><img src="assets/branding/honeydew.svg" width="160" alt="Honeydew logo"></p>
-<h1 align="center">Honeydew</h1>
+<h1 align="center">WL Studio (WaterLemon Studio)</h1>
+<p align="center">A modified version of <a href="https://github.com/daijro/honeydew">Honeydew</a> by The Honeydew contributors, GPL-3.0-or-later. The guide below is Honeydew's.</p>
 <p align="center">A free, open-source music studio modelled on FL Studio Mobile, written in Rust.</p>
 <p align="center">Runs on Windows, Linux, macOS, Android and in the browser.</p>
 
@@ -257,7 +258,7 @@ Honeydew is an independent project, not affiliated with or endorsed by Image-Lin
 - **Plugin hosting, FLP support, Lemon Reverb, Lemon Limiter, Lemon Trio, Lemon Sampler, Lemon Parametric EQ, Citrus, Lemon Drum Sampler and Lemon Slicer:** from Lemon Studio by ItsAlphaNeon; see [Code from Lemon Studio](#code-from-lemon-studio) below.
 - **Lemon Studio's small effects, Lemon Delay, Lemon Vocoder, Press and Pulp Filter:** from Lemon Studio by ItsAlphaNeon too.
 - **Font:** Open Sans SemiCondensed SemiBold, SIL Open Font License 1.1 ([`assets/fonts/OFL.txt`](assets/fonts/OFL.txt)).
-- **Icon:** a derivative of "Melon" by afitrose, licensed as Free for commercial use WITH ATTRIBUTION.
+- **Icon:** WL Studio's own.
 - **Sounds:** the bundled instruments, drum kits, one-shots, effects, loops and waveforms come from the sources below. Full notices are in the app under SETTINGS → Sound credits.
 
 <details>

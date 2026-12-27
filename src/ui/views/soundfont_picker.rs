@@ -30,6 +30,8 @@ pub const PREVIEW_S: f64 = 1.5;
 #[derive(Default)]
 pub struct State {
     picker: Option<SoundFontPicker>,
+    /// [`crate::project_files::ProjectFiles::library_changes`] as it last listed.
+    changes: u64,
     /// The egui pass it was last drawn in: a gap means it was closed in between.
     pass: u64,
     /// The channel it plays: the patch's note, the keys.
@@ -98,7 +100,8 @@ pub fn show(
             Some((files.library_path(&s.path)?, patches, patch))
         });
         let mut picker = SoundFontPicker::new(files.soundfonts_dir(), current)
-            .with_factory(files.content_folder(SOUNDFONTS));
+            .with_factory(files.content_folder(SOUNDFONTS))
+            .with_import(files.imports_audio());
         picker.sort = app.settings.patch_ordering();
         picker.keep_place(ui.ctx(), &*library, egui::Id::new(TITLE).with("place"));
         picker
@@ -109,6 +112,10 @@ pub fn show(
         let ink = crate::theme::channel_color(ch.hue, app.cx.theme).to_color32();
         picker.keys_on(ink, app.settings, lit);
     }
+    let changes = files.library_changes();
+    if std::mem::replace(&mut state.changes, changes) != changes {
+        picker.reload();
+    }
     let action = picker.show(ui.ctx(), &app.cx, &*library);
     drop(library);
     send(app.audio, channel, picker.take_sounds());
@@ -117,6 +124,10 @@ pub fn show(
         app.settings.sound_font_patch_ordering = sort.id();
     }
     let (path, patch, read) = match action? {
+        SoundFontAction::Import => {
+            app.files.import_soundfont();
+            return None;
+        }
         SoundFontAction::Close => {
             stop(state, app.audio);
             state.picker = None;

@@ -88,9 +88,9 @@ pub fn mcp_token_path() -> Option<std::path::PathBuf> {
     #[cfg(target_os = "windows")]
     let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from)?;
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let app_dir = "honeydew";
+    let app_dir = "wl studio";
     #[cfg(any(target_os = "macos", target_os = "windows"))]
-    let app_dir = "Honeydew";
+    let app_dir = "WL Studio";
     Some(base.join(app_dir).join("control-token"))
 }
 
@@ -708,7 +708,7 @@ pub const SETTINGS_FILE: &str = "storage.json";
 fn open_storage(dir: &std::path::Path) -> Box<dyn eframe::Storage> {
     let app = crate::migrate_legacy_dir_once(
         &dir.join(crate::LEGACY_APP_NAME),
-        &dir.join(crate::APP_NAME),
+        &dir.join(crate::DATA_NAME),
     );
     let mut storage = FileStorage::open(app.join(SETTINGS_FILE));
     migrate_legacy_keys(&mut storage);
@@ -1423,7 +1423,7 @@ mod tests {
         std::fs::write(old.join("storage.json"), file.to_string()).unwrap();
         let storage = open_storage(&dir);
         assert_eq!(Settings::load(&*storage).midi_device, "Keys 49");
-        assert!(dir.join("Honeydew").join("storage.json").is_file());
+        assert!(dir.join("WL Studio").join("storage.json").is_file());
         assert!(!old.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
