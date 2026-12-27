@@ -1,2 +1,39 @@
-# WL-Studio-Mobile
-its an Fl Studio Mobile Clone Maded honeydew's Source Code
+<p align="center"><img src="https://raw.githubusercontent.com/MysticMoonless/WL-Studio-Mobile/android-build/assets/branding/honeydew.svg" width="160" alt="WL Studio logo"></p>
+<h1 align="center">WL Studio (WaterLemon Studio)</h1>
+<p align="center">An FL Studio Mobile-like music studio for Android and Windows, made from Honeydew's source code.</p>
+
+<p align="center"><img src="https://raw.githubusercontent.com/MysticMoonless/WL-Studio-Mobile/android-build/assets/screenshots/wl-studio-plugins.webp" width="100%" alt="Nine of the WL Studio Plugins"><br><b>WL Studio Plugins</b></p>
+
+## Download
+
+**[Latest version](https://github.com/MysticMoonless/WL-Studio-Mobile/releases/latest)**, Android and Windows together:
+
+| | File | |
+|---|---|---|
+| **Android** 8 or later (64-bit or 32-bit ARM) | `WL-Studio-<version>-Android.apk` | Open it on the phone and allow the installation |
+| **Windows** 10 / 11 (64-bit) | `WL-Studio-Setup-<version>.exe` | Installs it and opens `.flp`, `.flm` and `.mid` files with it |
+| **Windows**, no installation | `WL-Studio-<version>-Windows.zip` | Extract it and run `WL Studio.exe` |
+
+The installer isn't signed, so Windows SmartScreen may ask first. WL Studio offers to download its sound library (about
+740 MB) once. Later versions show up under Main menu > UPDATES. Windows VST2 and VST3 plugins work in the Windows
+version only: Android can't run them.
+
+## What it does
+
+- Opens `.flp`, `.flm` and `.mid` projects and saves `.flp` with slide notes
+- 23 WL Studio Plugins (synths, samplers, effects) and six effects of its own
+- VST2 and VST3 plugins on Windows, `.sf2` and `.dwp` instruments
+- Automation clips, tempo changes, a slicer with slide notes
+- English, Vietnamese, Japanese and Russian (not every screen is translated yet)
+
+## Source code
+
+It's in the [`android-build`](https://github.com/MysticMoonless/WL-Studio-Mobile/tree/android-build) branch, which also builds
+every release.
+
+## Credits and licence
+
+GPL-3.0-or-later. WL Studio is a modified version of [Honeydew](https://github.com/daijro/honeydew) by The Honeydew
+contributors, and the WL Studio Plugins are modified versions of
+[Lemon Studio](https://github.com/ItsAlphaNeon/Lemon-Studio)'s by ItsAlphaNeon. It isn't connected to Image-Line, the
+maker of FL Studio.
