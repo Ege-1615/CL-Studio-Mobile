@@ -307,6 +307,8 @@ pub struct HoneydewApp {
 impl Default for HoneydewApp {
     fn default() -> Self {
         Self {
+            #[cfg(target_os = "android")]
+            lost_frames: 0,
             settings: Settings::default(),
             settings_saved: Settings::default(),
             settings_unflushed: false,
@@ -460,8 +462,6 @@ impl HoneydewApp {
             settings.mcp_token = token;
         }
         let mut app = Self {
-            #[cfg(target_os = "android")]
-            lost_frames: 0,
             theme: settings.theme(),
             routing: storage.as_deref().map(Routing::load).unwrap_or_default(),
             settings_saved: settings.clone(),
