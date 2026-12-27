@@ -1,8 +1,10 @@
 <p align="center"><img src="assets/branding/honeydew.svg" width="160" alt="Honeydew logo"></p>
 <h1 align="center">WL Studio (WaterLemon Studio)</h1>
-<p align="center">A modified version of <a href="https://github.com/daijro/honeydew">Honeydew</a> by The Honeydew contributors, GPL-3.0-or-later. The guide below is Honeydew's.</p>
+<p align="center">A modified version of <a href="https://github.com/daijro/honeydew">Honeydew</a> by The Honeydew contributors, GPL-3.0-or-later. The guide and the app's pictures below are Honeydew's.</p>
 <p align="center">A free, open-source music studio modelled on FL Studio Mobile, written in Rust.</p>
 <p align="center">Runs on Windows, Linux, macOS, Android and in the browser.</p>
+
+<p align="center"><img src="assets/screenshots/wl-studio-plugins.webp" width="100%" alt="Nine of the WL Studio Plugins"><br><b>WL Studio Plugins</b>, made from <a href="https://github.com/ItsAlphaNeon/Lemon-Studio">Lemon Studio</a>'s</p>
 
 <p align="center"><img src="assets/screenshots/01-playlist-sampler.webp" width="100%" alt="The playlist and a sampler's rack, playing the demo song Edwan - Permich - Tropical"></p>
 <p align="center"><img src="assets/screenshots/02-playlist-supersaw.webp" width="100%" alt="The playlist and a synth's rack, playing the demo song Parrik - Initiated"></p>
@@ -39,27 +41,17 @@ FL Studio Mobile demo projects, opened as `.flm` files.
 
 ## Download
 
-Get the latest build from [Releases](https://github.com/daijro/honeydew/releases/latest).
+**[Latest version](https://github.com/Ege-1615/WL-Studio-Mobile/releases/latest)**, Android and Windows together:
 
-| Platform | Download |
-|---|---|
-| Windows | `windows-x86_64.zip`, or `windows-arm64.zip` for ARM |
-| macOS | `macos-arm64.tar.gz` (Apple Silicon only) |
-| Linux | `linux-x86_64.AppImage` or `.tar.gz`, also for `aarch64` |
-| Alpine and other musl distros | `linux-x86_64-musl.tar.gz` or `linux-aarch64-musl.tar.gz` |
-| FreeBSD | `freebsd-x86_64.tar.gz` |
-| Android | `-arm-base.apk`, which downloads its sounds, or `-arm.apk` with them inside (64-bit or 32-bit ARM, Android 8 or later) |
-| iOS (experimental) | `honeydew-ios-<version>.ipa` (iOS 14 or later). It's unsigned: install it with AltStore, SideStore or Sideloadly using your own Apple ID |
-| Web | `honeydew-web-<version>.zip`, a static site you can host anywhere |
+| | File | |
+|---|---|---|
+| **Android** 8 or later (64-bit or 32-bit ARM) | `WL-Studio-<version>-Android.apk` | Open it on the phone and allow the installation |
+| **Windows** 10 / 11 (64-bit) | `WL-Studio-Setup-<version>.exe` | Installs it and opens `.flp`, `.flm` and `.mid` files with it |
+| **Windows**, no installation | `WL-Studio-<version>-Windows.zip` | Extract it and run `WL Studio.exe` |
 
-Extract the archive and run `honeydew-native`. The AppImage is a single file. Run `chmod +x` on it, then start it (add `--appimage-extract-and-run` if your system has no FUSE).
-
-- `-avx2` builds can be faster on CPUs from 2013 onward. If unsure, take the plain one.
-- `-no-sounds` builds are just the app, 10 to 15 MB. Honeydew keeps its sounds in its own data folder: a full build puts them there, and without one Honeydew offers to download them (or install `honeydew-<version>-sounds.zip` from Settings > Install sound library). Later updates can be the small download. On iOS, `-no-sounds.ipa` simply leaves the built-in sounds out.
-- **Updates:** Main menu > UPDATES shows whether there's a newer version and what's new in it, and installs it on Android or downloads it on the desktop (an AppImage replaces itself). Honeydew checks at most every 6 hours, unless you turn off `Check for updates automatically`. The web version is always current.
-- **Sounds:** the sound library has its own version and its own release (`sounds-<version>`). The base APK and `-no-sounds` builds ask before they download it once, about 740 MB (on Android over Wi-Fi unless you allow mobile data in UPDATES), and after that only the packs that changed, so an update that doesn't change the sounds downloads none. UPDATES shows the installed sound library and offers a newer one on its own, whatever build you started from; updating from the full APK to the base one keeps the sounds it had. On Android, Settings > Sound library downloads it later or removes it to free the space.
-- Linux builds need glibc 2.35 or newer (Ubuntu 22.04, Debian 12). Alpine needs `apk add libstdc++ alsa-lib`. FreeBSD needs `pkg install alsa-lib alsa-plugins` and has no MIDI input yet.
-- Your songs, samples and exports go in `Documents/Honeydew`. Settings > Open user folder takes you there.
+The installer isn't signed, so Windows SmartScreen may ask first. WL Studio offers to download its sound library (about
+740 MB) once. Later versions show up under Main menu > UPDATES. Windows VST2 and VST3 plugins work in the Windows
+version only: Android can't run them.
 
 ---
 

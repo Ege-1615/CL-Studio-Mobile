@@ -49,10 +49,13 @@ mod win {
 
     unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         if msg == WM_CLOSE {
+            // WL Studio: only hidden here. The plugin's editor lives inside this window and must close before it goes
+            // (`host::close_editor_of`, which then drops the window): destroyed first, it took the editor's own window
+            // with it, and many plugins crashed when told to close it.
             if let Ok(mut closed) = CLOSED.lock() {
                 closed.push(hwnd as usize);
             }
-            unsafe { DestroyWindow(hwnd) };
+            unsafe { ShowWindow(hwnd, SW_HIDE) };
             return 0;
         }
         unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
@@ -163,6 +166,44 @@ mod win {
             .lock()
             .map(|mut c| std::mem::take(&mut *c))
             .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// The close button leaves the window, and so the plugin's editor in it, alive until the host drops it.
+        #[test]
+        fn a_closed_window_lives_until_its_editor_closed() {
+            let window = create("editor").unwrap();
+            let child = unsafe {
+                CreateWindowExW(
+                    0,
+                    windows_sys::w!("STATIC"),
+                    std::ptr::null(),
+                    WS_CHILD | WS_VISIBLE,
+                    0,
+                    0,
+                    10,
+                    10,
+                    window,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null(),
+                )
+            };
+            assert!(!child.is_null());
+            show(window);
+            unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
+            assert_eq!(pump(), [window as usize]);
+            unsafe {
+                assert!(IsWindow(window) != 0 && IsWindow(child) != 0);
+                assert_eq!(IsWindowVisible(window), 0);
+            }
+            assert!(pump().is_empty());
+            destroy(window);
+            unsafe { assert!(IsWindow(window) == 0 && IsWindow(child) == 0) };
+        }
     }
 }
 

@@ -218,7 +218,7 @@ fn an_fl_12_project_maps_its_tempo_channels_patterns_playlist_and_effects() {
         imported.notices,
         [
             "Pad Strings: Sytrus replaced by Warm Blanket",
-            "Kick: Fruity Reeverb 2 as Lemon Reverb at its default settings",
+            "Kick: Fruity Reeverb 2 as WL Reverb at its default settings",
             "Kick: Gross Beat dropped"
         ]
     );

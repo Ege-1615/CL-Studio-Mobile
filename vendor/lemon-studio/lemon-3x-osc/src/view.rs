@@ -299,7 +299,7 @@ fn metal_knob(ui: &mut Ui, id: &str, cx: f32, cy: f32, r: f32, ticks: usize, val
         for i in 0..ticks {
             let a = 0.75 * PI + 1.5 * PI * i as f32 / (ticks - 1) as f32;
             let (r0, r1) = (r + 3.5, r + 6.5);
-            let col = if i % 12 == 0 { Color::rgb(0x7a7a7a) } else { plug::TICK };
+            let col = if i % 12 == 0 { Color::rgb(0x5a7b87) } else { plug::TICK };
             ui.c.line(cx + r0 * a.cos(), cy + r0 * a.sin(), cx + r1 * a.cos(), cy + r1 * a.sin(), 1.0, col);
         }
     }
@@ -330,10 +330,10 @@ fn fader(ui: &mut Ui, id: &str, x: f32, cy: f32) {
         ui.c.fill_rect(Rect::new(x - 8.0 - w, yy.round(), w, 1.0), plug::TICK);
         ui.c.fill_rect(Rect::new(x + 9.0, yy.round(), w, 1.0), plug::TICK);
     }
-    ui.c.fill_rrect(Rect::new(x - 2.5, top - 2.0, 5.0, bot - top + 4.0), 2.5, Color::rgb(0x1a1a1a));
+    ui.c.fill_rrect(Rect::new(x - 2.5, top - 2.0, 5.0, bot - top + 4.0), 2.5, Color::rgb(0x0e1a1f));
     let hy = (bot - (bot - top) * ui.m.norm(id)).round();
-    ui.c.fill_rrect(Rect::new(x - 12.0, hy - 7.0, 24.0, 14.0), 4.5, Color::rgb(0x151515));
-    let (a, b) = if st.hover || st.pressed { (0x7a7a7a, 0x555555) } else { (0x6c6c6c, 0x4b4b4b) };
+    ui.c.fill_rrect(Rect::new(x - 12.0, hy - 7.0, 24.0, 14.0), 4.5, Color::rgb(0x0b1519));
+    let (a, b) = if st.hover || st.pressed { (0x5a7b87, 0x395660) } else { (0x4d6d78, 0x314c56) };
     ui.c.fill_rect_gradient(Rect::new(x - 11.0, hy - 6.0, 22.0, 12.0), Color::rgb(a), Color::rgb(b), 3.5);
     ui.c.fill_rrect(Rect::new(x - 8.0, hy - 0.75, 16.0, 1.5), 0.75, brand::MAIN);
     ui.hit(hr, target);
@@ -401,8 +401,8 @@ fn osc_page(ui: &mut Ui) {
     let t = ui.t;
     // Flat background, the bottom band a step darker.
     ui.c.fill_rect(rr(4.0, 563.0, 72.0, BAND_TOP - 1.0), plug::BG);
-    ui.c.fill_rect(rr(4.0, 563.0, BAND_TOP, 461.0), Color::rgb(0x232323));
-    ui.c.fill_rect(rr(4.0, 563.0, BAND_TOP, BAND_TOP), Color::rgb(0x1a1a1a));
+    ui.c.fill_rect(rr(4.0, 563.0, BAND_TOP, 461.0), Color::rgb(0x142429));
+    ui.c.fill_rect(rr(4.0, 563.0, BAND_TOP, BAND_TOP), Color::rgb(0x0e1a1f));
 
     let ink = plug::DIM;
     for n in 0..3 {
@@ -413,7 +413,7 @@ fn osc_page(ui: &mut Ui) {
         let (top, bot) = (y(cy - CARD_HALF + 4.0), y(cy + CARD_HALF - 3.0));
         let s = o.to_string();
         lemon::plug_panel(ui.c, rr(6.0, 561.0, cy - CARD_HALF, cy + CARD_HALF));
-        ui.c.fill_rrect(Rect::new(10.0, top, 30.0, bot - top), 7.0, Color::rgb(0x262626));
+        ui.c.fill_rrect(Rect::new(10.0, top, 30.0, bot - top), 7.0, Color::rgb(0x16272c));
         let f = Font::new(28).bold();
         let lh = ui.c.line_height(f);
         let w = ui.c.text_width(f, &s);
@@ -427,15 +427,15 @@ fn osc_page(ui: &mut Ui) {
             let st = ui.state(hr, &target);
             let sel = if s == INVERT { ui.flag(n) } else { shape == s };
             if s == INVERT {
-                let col = if sel { brand::MAIN } else if st.hover { brand::TEXT } else { Color::rgb(0x8a8a8a) };
+                let col = if sel { brand::MAIN } else if st.hover { brand::TEXT } else { Color::rgb(0x6a8b97) };
                 invert_glyph(ui.c, x, cyy + 2.0, col);
             } else {
                 if sel {
                     lemon::lit(ui.c, Rect::new(x - 16.0, cyy - 15.0, 32.0, 30.0), 8.0, st.hover);
                 } else if st.hover {
-                    ui.c.fill_rrect(Rect::new(x - 16.0, cyy - 15.0, 32.0, 30.0), 8.0, Color::rgb(0x3d3d3d));
+                    ui.c.fill_rrect(Rect::new(x - 16.0, cyy - 15.0, 32.0, 30.0), 8.0, Color::rgb(0x263e46));
                 }
-                let (col, pips) = if sel { (brand::COLORED_DARK, brand::MAIN) } else if st.hover { (brand::TEXT, Color::rgb(0x3d3d3d)) } else { (Color::rgb(0x8a8a8a), plug::PANEL) };
+                let (col, pips) = if sel { (brand::COLORED_DARK, brand::MAIN) } else if st.hover { (brand::TEXT, Color::rgb(0x263e46)) } else { (Color::rgb(0x6a8b97), plug::PANEL) };
                 shape_glyph(ui.c, s, x, cyy, col, pips);
             }
             ui.hit(hr, target);
@@ -492,14 +492,14 @@ fn osc_page(ui: &mut Ui) {
     wordmark(ui.c, 552.5, y(BAND_Y - 20.0));
 }
 
-/// The lemon mark and "LEMON" over a large "TRIO" right-aligned at `right`, `top` = top of the small line. "LEMON"
+/// The lemon mark and "WL" over a large "TRIO" right-aligned at `right`, `top` = top of the small line. "WL"
 /// starts over the name's left edge, close above it (concept A "Pith"): TRIO's capitals start 3 px under LEMON's
 /// (they start 8 px into the big cell; LEMON's end 9 px into the small one), not over them.
 fn wordmark(c: &mut Canvas, right: f32, top: f32) {
     let (big, small) = (Font::condensed(38, 16).bold(), Font::condensed(11, 0));
     let x0 = right - lemon::spaced_width(c, big, "TRIO", 3.0);
     lemon::lemon_mark(c, x0 + 6.0, top + 6.0, 4.5, brand::MAIN);
-    lemon::spaced(c, small, x0 + 13.0, top, brand::MAIN, "LEMON", 3.0);
+    lemon::spaced(c, small, x0 + 13.0, top, brand::MAIN, "WL", 3.0);
     lemon::spaced(c, big, x0, top + 5.0, plug::WORDMARK, "TRIO", 3.0);
 }
 

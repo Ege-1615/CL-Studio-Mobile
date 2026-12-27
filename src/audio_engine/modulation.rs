@@ -301,7 +301,7 @@ mod tests {
         song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
         let b = song.channels[1].id;
         let ch = &mut song.channels[1];
-        let uid = crate::plugins::builtin::named("Lemon Peak Controller").uid;
+        let uid = crate::plugins::builtin::named("Peak Controller").uid;
         let id = crate::plugins::add(&mut ch.rack, b, uid, 1).unwrap();
         ch.file.modulations.push(Modulation {
             modulator: id,

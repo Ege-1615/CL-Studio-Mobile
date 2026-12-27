@@ -806,7 +806,7 @@ mod tests {
     /// points off the first.
     #[test]
     fn a_double_tap_resets_a_knob() {
-        let mut rig = Rig::new("Lemon Chorus");
+        let mut rig = Rig::new("WL Chorus");
         // The tile (`lemon_small_fx::chorus`: x 8…166, y 8…54).
         let at = pos2(87.0, 31.0);
         let _ = plugins::idle();
@@ -832,8 +832,8 @@ mod tests {
     /// (sharp, not stretched); a drag on a knob there turns it and a double tap puts it back, where the knob shows.
     #[test]
     fn full_screen_fits_the_editor_and_maps_the_finger() {
-        let mut rig = Rig::new("Lemon Chorus");
-        let size = named("Lemon Chorus").size();
+        let mut rig = Rig::new("WL Chorus");
+        let size = named("WL Chorus").size();
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
         let rect = fit(screen, size);
         let aspect = size.0 as f32 / size.1 as f32;
@@ -878,7 +878,7 @@ mod tests {
     /// and moves nothing in the editor.
     #[test]
     fn a_second_finger_turns_a_knob() {
-        let mut rig = Rig::new("Lemon Chorus");
+        let mut rig = Rig::new("WL Chorus");
         let (at, key) = (pos2(87.0, 31.0), pos2(790.0, 590.0));
         let second = |phase, pos| {
             vec![Event::Touch {
@@ -912,7 +912,7 @@ mod tests {
     /// Issue #52: on a phone, a list's menu takes the row tapped, and the editor the next tap.
     #[test]
     fn a_finger_picks_a_list_row_and_taps_on() {
-        let mut rig = Rig::new("Lemon Sampler");
+        let mut rig = Rig::new("Sampler");
         let editor = rig.card.editor;
         // Time stretching's `Mode` list (`view::sample_tab`).
         let mode = centre(view::rr(456.0, 548.0, 102.0, 122.0));
@@ -945,7 +945,7 @@ mod tests {
     /// before its long press is a drag, never a menu.
     #[test]
     fn a_long_press_on_a_knob_opens_its_menu_but_a_tap_does_not() {
-        let mut rig = Rig::new("Lemon Sampler");
+        let mut rig = Rig::new("Sampler");
         let editor = rig.card.editor;
         // The sample page's `START OFFSET` knob, in editor pixels (the card shows the view cropped).
         let knob = pos2(
@@ -994,7 +994,7 @@ mod tests {
     /// formula) keeps it open past that press's release, for the finger's typing.
     #[test]
     fn a_text_fields_type_in_outlasts_the_tap_that_opened_it() {
-        let mut rig = Rig::new("Lemon Formula Controller");
+        let mut rig = Rig::new("Formula Controller");
         let editor = rig.card.editor;
         // The formula field (`lemon_small_fx::formula_controller`: x 192…467, y 58…81), held a few frames.
         let at = pos2(330.0, 70.0);

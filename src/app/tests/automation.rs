@@ -1341,7 +1341,7 @@ fn a_lemon_knobs_create_automation_clip_adds_its_automation_track() {
     rig.app.add_bare_channel(ChannelKind::Instrument, 0);
     let channel = &mut rig.app.song.channels[2];
     let id = channel.id;
-    let uid = crate::plugins::builtin::named("Lemon Trio").uid;
+    let uid = crate::plugins::builtin::named("Trio").uid;
     let module = crate::plugins::add(&mut channel.rack, id, uid, 0).unwrap();
     rig.app.song_edited(SongEdit::Final, 0);
     rig.open_rack(2);
@@ -1378,7 +1378,7 @@ fn a_lemon_knobs_create_automation_clip_adds_its_automation_track() {
         .current(&rig.app.song, 2)
         .expect("the editor's clip");
     let lane = &rig.app.song.channels[2].lanes[key.lane];
-    assert_eq!(lane.label, "Osc 1 coarse pitch : Lemon Trio");
+    assert_eq!(lane.label, "Osc 1 coarse pitch : Trio");
     assert_eq!(lane.target, Some(coarse));
     assert_eq!(rig.undos(), undos + 1);
 }

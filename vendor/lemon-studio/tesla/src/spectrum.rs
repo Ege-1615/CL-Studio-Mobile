@@ -10,8 +10,8 @@
 
 /// The gradients: name and colour stops (position, 0xRRGGBB) from silence to full level.
 pub const GRADIENTS: [(&str, &[(f32, u32)]); 4] = [
-    ("Ember", &[(0.0, 0x000000), (0.3, 0x5a0a06), (0.55, 0xc1400c), (0.8, 0xf5b324), (1.0, 0xfffbe6)]),
-    ("Lemon", &[(0.0, 0x000000), (0.35, 0x34320a), (0.65, 0xa8a020), (0.85, 0xffe24a), (1.0, 0xffffff)]),
+    ("Ember", &[(0.0, 0x000000), (0.3, 0x5a0a06), (0.55, 0xc1400c), (0.8, 0xff8a5c), (1.0, 0xfff0f2)]),
+    ("Lemon", &[(0.0, 0x000000), (0.35, 0x34320a), (0.65, 0xa8a020), (0.85, 0xff6b81), (1.0, 0xffffff)]),
     ("Ice", &[(0.0, 0x000000), (0.35, 0x0a1a4a), (0.65, 0x1b78b0), (0.85, 0x7fe0f0), (1.0, 0xffffff)]),
     ("Graphite", &[(0.0, 0x000000), (1.0, 0xffffff)]),
 ];

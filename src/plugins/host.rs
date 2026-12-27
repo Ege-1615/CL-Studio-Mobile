@@ -1202,8 +1202,7 @@ mod card_tests {
     fn busy_plugin_lock_keeps_the_last_card_status_and_value_text() {
         let channel_id = 3901;
         let instance_id = 7;
-        let module =
-            instantiate(channel_id, instance_id, builtin::named("Lemon Trio").uid).unwrap();
+        let module = instantiate(channel_id, instance_id, builtin::named("Trio").uid).unwrap();
         let status = state(channel_id, instance_id).expect("plugin is running");
         let (param, value, label) = (1..module.params.len())
             .find_map(|index| {

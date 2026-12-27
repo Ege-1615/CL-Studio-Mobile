@@ -1232,7 +1232,7 @@ fn slide_events_do_not_allocate() {
     }
     let trio = builtin::all()
         .iter()
-        .find(|b| b.name == "Lemon Trio")
+        .find(|b| b.name == "Trio")
         .unwrap();
     let id = song.channels[1].id;
     plugins::add(&mut song.channels[1].rack, id, trio.uid, 4).unwrap();
@@ -2233,8 +2233,8 @@ fn lemon_drum_sampler_and_lemon_slicer_play_without_allocating() {
     std::fs::write(&file, wav(&samples)).unwrap();
     embed::set_host_files(true);
     let plugins = [
-        ("Lemon Drum Sampler", lemon_drum_sampler::view::LOAD),
-        ("Lemon Slicer", lemon_slicer::view::LOAD),
+        ("Drum Sampler", lemon_drum_sampler::view::LOAD),
+        ("WL Slicer", lemon_slicer::view::LOAD),
     ];
     for (name, load) in plugins {
         let uid = builtin::all().iter().find(|b| b.name == name).unwrap().uid;
@@ -2324,8 +2324,8 @@ fn controller_links_do_not_allocate() {
     song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
     let (a, b) = (song.channels[1].id, song.channels[2].id);
     for (channel, id, name) in [
-        (1, a, "Lemon Peak Controller"),
-        (2, b, "Lemon Formula Controller"),
+        (1, a, "Peak Controller"),
+        (2, b, "Formula Controller"),
     ] {
         let rack = &mut song.channels[channel].rack;
         let controller = plugins::add(rack, id, uid(name), 9).unwrap();
@@ -2366,18 +2366,18 @@ fn controller_links_do_not_allocate() {
 fn the_built_in_lemon_effects_render_keyed_and_with_the_transport_without_allocating() {
     use honeydew::plugins::{self, builtin};
     const EFFECTS: [&str; 12] = [
-        "Lemon Soft Clipper",
-        "Lemon Fast Distortion",
-        "Lemon Balance",
-        "Lemon Stereo Enhancer",
-        "Lemon Transient Processor",
-        "Lemon Chorus",
-        "Lemon Stereo Shaper",
-        "Lemon Filter",
-        "Lemon Flanger",
-        "Lemon Phaser",
-        "Lemon Delay",
-        "Lemon Vocoder",
+        "Soft Clipper",
+        "Fast Distortion",
+        "Balance",
+        "Stereo Enhancer",
+        "Transient Processor",
+        "WL Chorus",
+        "Stereo Shaper",
+        "WL Filter",
+        "WL Flanger",
+        "WL Phaser",
+        "Delay",
+        "Vocoder",
     ];
     let mut song = song();
     song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));

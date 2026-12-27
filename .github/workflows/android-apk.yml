@@ -92,6 +92,10 @@ jobs:
       - run: cargo build --release --locked --bin honeydew-native
         env:
           RUSTFLAGS: -Ctarget-feature=+crt-static
+      # The plugin windows, which only Windows can try.
+      - run: cargo test --release --locked --lib plugins::window
+        env:
+          RUSTFLAGS: -Ctarget-feature=+crt-static
       - name: Package
         shell: bash
         run: |
@@ -165,8 +169,16 @@ jobs:
         run: |
           version="0.6.${{ github.run_number }}"
           mkdir out
-          cp built/android-apk/*.apk "out/honeydew-android-$version-arm-base.apk"
-          (cd built && mv windows "WL Studio" && zip -qr "../out/honeydew-v$version-windows-x86_64-no-sounds.zip" "WL Studio")
+          cp built/android-apk/*.apk "out/WL-Studio-$version-Android.apk"
+          (cd built && mv windows "WL Studio" && zip -qr "../out/WL-Studio-$version-Windows.zip" "WL Studio")
           cp built/windows-setup/*.exe out/
-          git log -1 --format=%b > notes.md
+          {
+            echo "| | |"
+            echo "|---|---|"
+            echo "| **Android** 8+ (ARM) | \`WL-Studio-$version-Android.apk\` |"
+            echo "| **Windows** 10 / 11 (64-bit) | \`WL-Studio-Setup-$version.exe\` |"
+            echo "| **Windows**, no installation | \`WL-Studio-$version-Windows.zip\` |"
+            echo
+            git log -1 --format=%b
+          } > notes.md
           gh release create "v$version" out/* --target "$GITHUB_SHA" --title "WL Studio $version" --notes-file notes.md --latest

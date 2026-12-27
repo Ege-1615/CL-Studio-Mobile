@@ -499,7 +499,7 @@ fn sample_tab(ui: &mut Ui, sv: &SampleView) {
     let ext_w = ui.c.text_width(LABEL, ext);
     let (stem, ext) = if ext_w <= 50.0 { (elide(ui.c, LABEL, stem, 150.0 - ext_w), ext) } else { (elide(ui.c, LABEL, file, 150.0), "") };
     let w = ui.c.text_width(LABEL, &stem).min(150.0);
-    let (name_col, ext_col) = (brand::TEXT, Color::rgb(0x8c8c8c));
+    let (name_col, ext_col) = (brand::TEXT, Color::rgb(0x6c8d99));
     ui.c.text_clip(LABEL, 46.0, ty, 150.0, name_col, &stem);
     ui.c.text_clip(LABEL, 46.0 + w, ty, 150.0 - w, ext_col, ext);
     ui.hit(rr(44.0, 200.0, 85.0, 107.0), Target::FileName);
@@ -513,7 +513,7 @@ fn sample_tab(ui: &mut Ui, sv: &SampleView) {
         let r = rr(x0, x1, 85.0, 107.0);
         let st = ui.state(r, &target);
         if st.hover || st.pressed {
-            ui.c.fill_rrect(r.inset(1.0), 4.0, if st.pressed { Color::rgb(0x1f1f1f) } else { Color::rgb(0x353535) });
+            ui.c.fill_rrect(r.inset(1.0), 4.0, if st.pressed { Color::rgb(0x112024) } else { Color::rgb(0x20363d) });
         }
         if x0 > 205.0 {
             ui.c.fill_rect(rr(x0 - 1.0, x0 - 1.0, 88.0, 104.0), plug::FIELD_LINE);
@@ -562,7 +562,7 @@ fn sample_tab(ui: &mut Ui, sv: &SampleView) {
         if on {
             lemon::lit(ui.c, face, 6.0, st.hover);
         } else if st.hover {
-            ui.c.fill_rrect(face, 6.0, Color::rgb(0x3d3d3d));
+            ui.c.fill_rrect(face, 6.0, Color::rgb(0x263e46));
         }
         icon(ui.c, ic, x, y(172.0), 16.0, if on { brand::COLORED_DARK } else if st.hover { brand::TEXT } else { plug::DIM });
         ui.hit(r, target);
@@ -590,7 +590,7 @@ fn sample_tab(ui: &mut Ui, sv: &SampleView) {
         }
     } else {
         // BOOST + CLIP share a darker group box.
-        lemon::outlined(ui.c, rr(291.0, 334.0, 187.0, 255.0), 8.0, plug::PANEL_LINE, Color::rgb(0x2d2d2d));
+        lemon::outlined(ui.c, rr(291.0, 334.0, 187.0, 255.0), 8.0, plug::PANEL_LINE, Color::rgb(0x1a2e34));
         knob(ui, "fx_boost", 312.5, 206.5, BIG, ORANGE, false, "BOOST");
         radio(ui, "fx_clip", 302.0, 246.0, "");
         let lh = ui.c.line_height(CAP);
@@ -663,38 +663,38 @@ fn waveform(ui: &mut Ui, sv: &SampleView) {
         ui.c.fill_rect(Rect::new(area.x, gy, area.w, 1.0), plug::GRID);
     }
     ui.c.pop_clip();
-    // Wordmark: the lemon mark and "LEMON" in lemon, "SAMPLER" in a light grey.
+    // Wordmark: the lemon mark and "WL" in lemon, "SAMPLER" in a light grey.
     let (big, small) = (Font::condensed(22, 0).bold(), Font::condensed(10, 0).bold());
     let wb = lemon::spaced_width(ui.c, big, "SAMPLER", 2.0);
-    let ws = lemon::spaced_width(ui.c, small, "LEMON", 2.5);
+    let ws = lemon::spaced_width(ui.c, small, "WL", 2.5);
     let lh_b = ui.c.line_height(big);
     let lh_s = ui.c.line_height(small);
     let wy = y(328.0) + 15.0;
     let bx = 547.0 - wb;
     lemon::spaced(ui.c, big, bx, (wy - lh_b / 2.0).round(), Color::rgb(0xffffff).with_alpha(82), "SAMPLER", 2.0);
     let sx = bx - 8.0 - ws;
-    lemon::spaced(ui.c, small, sx, (wy - lh_s / 2.0).round() + 1.0, brand::MAIN, "LEMON", 2.5);
+    lemon::spaced(ui.c, small, sx, (wy - lh_s / 2.0).round() + 1.0, brand::MAIN, "WL", 2.5);
     lemon::lemon_mark(ui.c, sx - 8.0, wy, 4.0, brand::MAIN);
     // Overview bar: an outlined strip with arrows at both ends and the visible range as a lighter thumb.
     let ov = overview_track();
-    lemon::outlined(ui.c, rr(12.0, 555.0, 437.0, 453.0), 6.0, Color::rgb(0x1a1a1a), Color::rgb(0x232323));
+    lemon::outlined(ui.c, rr(12.0, 555.0, 437.0, 453.0), 6.0, Color::rgb(0x0e1a1f), Color::rgb(0x142429));
     for (x, dir) in [(19.5, -1i8), (548.5, 1)] {
         let r = Rect::new(x - 7.0, y(437.0), 15.0, 17.0);
         let target = Target::WaveArrow(dir);
         let st = ui.state(r, &target);
-        let col = if st.hover { brand::MAIN } else { Color::rgb(0x8a8a8a) };
+        let col = if st.hover { brand::MAIN } else { Color::rgb(0x6a8b97) };
         kit::chevron(ui.c, x, y(445.5), 3.5, if dir < 0 { kit::Dir::Left } else { kit::Dir::Right }, col);
         ui.hit(r, target);
     }
     {
         let (a, b) = thumb_span(ui.st, ov);
         let st = ui.state(ov, &Target::Overview(ov));
-        ui.c.fill_rrect(Rect::new(a, ov.y + 2.0, b - a, ov.h - 4.0), 5.0, if st.hover || st.pressed { Color::rgb(0x474747) } else { Color::rgb(0x3d3d3d) });
+        ui.c.fill_rrect(Rect::new(a, ov.y + 2.0, b - a, ov.h - 4.0), 5.0, if st.hover || st.pressed { Color::rgb(0x2d4851) } else { Color::rgb(0x263e46) });
     }
     ui.hit(ov, Target::Overview(ov));
     ui.hit(area, Target::Wave(area));
     let Some(s) = sv.sample else {
-        ui.c.fill_rect(Rect::new(area.x + 1.0, area.cy().round(), area.w - 2.0, 1.0), Color::rgb(0x3a3a3a));
+        ui.c.fill_rect(Rect::new(area.x + 1.0, area.cy().round(), area.w - 2.0, 1.0), Color::rgb(0x243b43));
         return;
     };
     let n = s.frames;
@@ -747,7 +747,7 @@ fn waveform(ui: &mut Ui, sv: &SampleView) {
         }
     }
     let inner = Rect::new(ov.x + 1.0, ov.y, ov.w - 2.0, ov.h);
-    wave_line(ui.c, &s.whole, Side::Mid, n, inner, (0.0, n as f64), ov.h * 0.42, Color::rgb(0x9a9a9a), 1.3, sv.tones);
+    wave_line(ui.c, &s.whole, Side::Mid, n, inner, (0.0, n as f64), ov.h * 0.42, Color::rgb(0x7c9ba6), 1.3, sv.tones);
     // Bit depth and channel readout on a dark chip.
     let bits = format!("{}", sv.bits & 0xff);
     let zw = ui.c.text_width(LABEL, &bits);
@@ -886,7 +886,7 @@ fn heat(k: f32) -> u32 {
             return (l(ca.0, cb.0) << 16) | (l(ca.1, cb.1) << 8) | l(ca.2, cb.2);
         }
     }
-    0xfff4d0
+    0xffe3e7
 }
 
 /// In-place radix-2 FFT.

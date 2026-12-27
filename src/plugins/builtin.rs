@@ -223,6 +223,36 @@ pub(crate) fn named(name: &str) -> &'static Builtin {
 
 #[cfg(test)]
 mod tests {
+    /// `WL_EDITORS=<dir> cargo test --lib render_editors -- --ignored`: each editor as a PPM picture.
+    #[test]
+    #[ignore]
+    fn render_editors() {
+        use os_plugkit::embed;
+        let Some(dir) = std::env::var_os("WL_EDITORS") else {
+            return;
+        };
+        for (i, b) in super::all().iter().enumerate() {
+            let id = (5000 + i) as embed::Parent;
+            let plugin = b.lib.clone().create(&b.desc.id).unwrap();
+            let mut plugin = plugin.lock().unwrap();
+            embed::set_scale(id, 1.5);
+            plugin.open_editor(id as usize as *mut _, 1.5).unwrap();
+            for _ in 0..5 {
+                embed::pump(id);
+                plugin.idle();
+            }
+            embed::frame(id, 0, |f| {
+                let mut ppm = format!("P6 {} {} 255\n", f.width, f.height).into_bytes();
+                for p in f.pixels.iter() {
+                    ppm.extend([(p >> 16) as u8, (p >> 8) as u8, *p as u8]);
+                }
+                let file = std::path::Path::new(&dir).join(format!("{}.ppm", b.name));
+                std::fs::write(file, ppm).unwrap();
+            });
+            plugin.close_editor();
+        }
+    }
+
     /// Songs know the built-in plugins by their uids (an installed copy by its VST3 class id) and their cards by their
     /// editors' aspect: what the plugins report is what was written out by hand before.
     #[test]
@@ -234,19 +264,19 @@ mod tests {
             got[..9],
             [
                 (
-                    "Lemon Trio",
+                    "Trio",
                     "clap:org.openstudio.open-3x-osc",
                     Some(*b"OpenStudio3xOsc!"),
                     (lemon_3x_osc::view::EDITOR_W, lemon_3x_osc::view::EDITOR_H)
                 ),
                 (
-                    "Lemon Sampler",
+                    "Sampler",
                     "clap:org.openstudio.open-sampler",
                     Some(*b"OpenStudioSamplr"),
                     (lemon_sampler::view::EDITOR_W, lemon_sampler::view::EDITOR_H)
                 ),
                 (
-                    "Lemon Parametric EQ",
+                    "Parametric EQ",
                     "clap:org.openstudio.open-parametric-eq-2",
                     Some(*b"OpenStudioParEQ2"),
                     (
@@ -255,13 +285,13 @@ mod tests {
                     )
                 ),
                 (
-                    "Lemon Formula Controller",
+                    "Formula Controller",
                     "clap:org.openstudio.lemon-formula-controller",
                     None,
                     (486, 159)
                 ),
                 (
-                    "Lemon Peak Controller",
+                    "Peak Controller",
                     "clap:org.openstudio.lemon-peak-controller",
                     None,
                     (731, 159)
@@ -279,13 +309,13 @@ mod tests {
                     (citrus::view::W, citrus::view::H)
                 ),
                 (
-                    "Lemon Drum Sampler",
+                    "Drum Sampler",
                     "clap:org.openstudio.lemon-drum-sampler",
                     Some(*b"LemonStudioDrums"),
                     (lemon_drum_sampler::view::W, lemon_drum_sampler::view::H)
                 ),
                 (
-                    "Lemon Slicer",
+                    "WL Slicer",
                     "clap:org.openstudio.lemon-slicer",
                     Some(*b"LemonStudioSlicr"),
                     (lemon_slicer::view::W, lemon_slicer::view::H)
@@ -311,38 +341,30 @@ mod tests {
             )
         };
         let want = [
+            row("Soft Clipper", "lemon-soft-clipper", "LemonStudioClipr"),
             row(
-                "Lemon Soft Clipper",
-                "lemon-soft-clipper",
-                "LemonStudioClipr",
-            ),
-            row(
-                "Lemon Fast Distortion",
+                "Fast Distortion",
                 "lemon-fast-distortion",
                 "LemonStudioFDist",
             ),
-            row("Lemon Balance", "lemon-balance", "LemonStudioBalnc"),
+            row("Balance", "lemon-balance", "LemonStudioBalnc"),
             row(
-                "Lemon Stereo Enhancer",
+                "Stereo Enhancer",
                 "lemon-stereo-enhancer",
                 "LemonStudioStEnh",
             ),
             row(
-                "Lemon Transient Processor",
+                "Transient Processor",
                 "lemon-transient-processor",
                 "LemonStudioTrPro",
             ),
-            row("Lemon Chorus", "lemon-chorus", "LemonStudioChrus"),
-            row(
-                "Lemon Stereo Shaper",
-                "lemon-stereo-shaper",
-                "LemonStudioStShp",
-            ),
-            row("Lemon Filter", "lemon-filter", "LemonStudioFiltr"),
-            row("Lemon Flanger", "lemon-flanger", "LemonStudioFlngr"),
-            row("Lemon Phaser", "lemon-phaser", "LemonStudioPhasr"),
-            row("Lemon Delay", "lemon-delay", "LemonStudioDelay"),
-            row("Lemon Vocoder", "lemon-vocoder", "LemonStudioVocdr"),
+            row("WL Chorus", "lemon-chorus", "LemonStudioChrus"),
+            row("Stereo Shaper", "lemon-stereo-shaper", "LemonStudioStShp"),
+            row("WL Filter", "lemon-filter", "LemonStudioFiltr"),
+            row("WL Flanger", "lemon-flanger", "LemonStudioFlngr"),
+            row("WL Phaser", "lemon-phaser", "LemonStudioPhasr"),
+            row("Delay", "lemon-delay", "LemonStudioDelay"),
+            row("Vocoder", "lemon-vocoder", "LemonStudioVocdr"),
             row("Press", "press", "LemonStudioPress"),
             row("Pulp Filter", "pulp-filter", "LemonStudioPulpF"),
         ];
@@ -360,7 +382,7 @@ mod tests {
             .filter(|b| b.sidechain())
             .map(|b| b.name)
             .collect();
-        assert_eq!(keyed, ["Lemon Vocoder"]);
+        assert_eq!(keyed, ["Vocoder"]);
         // Each one starts and plays a block (an instrument a note, an effect a sine), every sample finite.
         for b in super::all() {
             let plugin = b.lib.clone().create(&b.desc.id).unwrap();

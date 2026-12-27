@@ -1090,7 +1090,7 @@ fn copy_and_paste_of_a_lemon_effect_keeps_its_params_and_state() {
     rig.app.add_channel(ChannelKind::EffectTrack, 0);
     let channel = &mut rig.app.song.channels[2];
     let id = channel.id;
-    let uid = crate::plugins::builtin::named("Lemon Chorus").uid;
+    let uid = crate::plugins::builtin::named("WL Chorus").uid;
     let chorus = crate::plugins::add(&mut channel.rack, id, uid, 0).unwrap();
     let param = &mut channel.rack.get_mut(chorus).unwrap().params[1];
     *param = if *param > 0.5 { 0.1 } else { 0.9 };
@@ -1137,7 +1137,7 @@ fn copy_and_paste_of_a_lemon_effect_keeps_its_params_and_state() {
 fn a_lemon_plugins_preset_saves_its_state_and_loads_it_back() {
     let (mut rig, _) = with_web_files(&[]);
     let channel = &mut rig.app.song.channels[2];
-    let uid = crate::plugins::builtin::named("Lemon Chorus").uid;
+    let uid = crate::plugins::builtin::named("WL Chorus").uid;
     let id = crate::plugins::add(&mut channel.rack, channel.id, uid, 0).unwrap();
     let param = |rig: &Rig| rig.app.song.channels[2].rack.modules[0].params[1];
     let set = |rig: &mut Rig, v: f32| {
@@ -1160,7 +1160,7 @@ fn a_lemon_plugins_preset_saves_its_state_and_loads_it_back() {
     card_menu(&mut rig, 2, 0, SAVE_PRESET);
     dialog_save(&mut rig);
     rig.frame(vec![]);
-    let path = Path::new("My Presets/Lemon Chorus/Lemon Chorus.flmpst");
+    let path = Path::new("My Presets/WL Chorus/WL Chorus.flmpst");
     let bytes = rig.app.files.read_user_file(path).unwrap();
     let preset = crate::flm::read_preset(&bytes, None).unwrap();
     let state = preset.file.plugin.as_ref().unwrap().state.clone();
@@ -1175,7 +1175,7 @@ fn a_lemon_plugins_preset_saves_its_state_and_loads_it_back() {
     assert_eq!(param(&rig), saved);
     assert_eq!(running(&rig), state);
     let module = &rig.app.song.channels[2].rack.modules[0];
-    assert_eq!(module.file.preset_name, "Lemon Chorus");
+    assert_eq!(module.file.preset_name, "WL Chorus");
     // A pick, as a module's: no undo step.
     assert_eq!(rig.app.history.steps(), steps);
 }

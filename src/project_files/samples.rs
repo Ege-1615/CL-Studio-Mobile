@@ -350,9 +350,33 @@ pub(super) fn external_zones(path: &Path, bytes: &[u8]) -> Vec<String> {
     names
 }
 
+/// The built-in plugins' presets, in folders named after them, follow them to their WL Studio names (`Lemon Delay` to
+/// `Delay`); a folder that is there under the new name already is left alone, with the old one.
+#[cfg(not(target_arch = "wasm32"))]
+fn rename_preset_folders(presets: &Path) {
+    for entry in std::fs::read_dir(presets).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let Some(rest) = name.to_str().and_then(|n| n.strip_prefix("Lemon ")) else {
+            continue;
+        };
+        let names = [rest.to_owned(), format!("WL {rest}")];
+        let known = |name: &&String| {
+            (crate::plugins::builtin::all().iter()).any(|b| b.name == **name)
+                || ["WL Reverb", "WL Limiter"].contains(&name.as_str())
+        };
+        if let Some(new) = names.iter().find(known).map(|n| presets.join(n))
+            && !new.exists()
+            && let Err(err) = std::fs::rename(entry.path(), &new)
+        {
+            eprintln!("{}: {err}", entry.path().display());
+        }
+    }
+}
+
 /// Makes the user folder `user`'s own folders ([`MY_FOLDERS`]) where they are missing.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn make_user_folders(user: &Path) -> io::Result<()> {
+    rename_preset_folders(&user.join(PRESETS_FOLDER));
     MY_FOLDERS
         .iter()
         .try_for_each(|folder| std::fs::create_dir_all(user.join(folder)))
@@ -447,6 +471,27 @@ mod tests {
     fn file(path: &Path) -> (String, PathBuf, bool) {
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         (name, path.to_owned(), false)
+    }
+
+    #[test]
+    fn preset_folders_follow_the_renamed_plugins() {
+        let user = std::env::temp_dir().join(format!("wl-preset-names-{}", std::process::id()));
+        let presets = user.join(PRESETS_FOLDER);
+        let _ = std::fs::remove_dir_all(&user);
+        for old in ["Delay", "Chorus", "Reverb", "Tree", "Trio"] {
+            std::fs::create_dir_all(presets.join(format!("Lemon {old}"))).unwrap();
+        }
+        std::fs::create_dir_all(presets.join("Trio")).unwrap();
+        std::fs::write(presets.join("Lemon Delay").join("Mine.flmpst"), b"x").unwrap();
+        make_user_folders(&user).unwrap();
+        assert!(presets.join("Delay").join("Mine.flmpst").is_file());
+        for there in ["WL Chorus", "WL Reverb", "Lemon Tree", "Trio"] {
+            assert!(presets.join(there).is_dir(), "{there}");
+        }
+        // Both were there: both stay.
+        assert!(presets.join(format!("Lemon {}", "Trio")).is_dir());
+        assert!(!presets.join(format!("Lemon {}", "Chorus")).exists());
+        std::fs::remove_dir_all(&user).unwrap();
     }
 
     /// A picked `.dwp` without its samples says which are missing; with none of its own to miss it says nothing.

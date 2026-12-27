@@ -109,3 +109,10 @@ impl PluginRef {
         }
     }
 }
+
+impl PluginRef {
+    /// Its name as shown: a built-in plugin's own, also where a song saved the name it had before WL Studio renamed it.
+    pub fn shown_name(&self) -> &str {
+        crate::plugins::builtin::of(self).map_or(&self.name, |b| b.name)
+    }
+}

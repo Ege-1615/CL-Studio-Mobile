@@ -1,5 +1,11 @@
 # Lemon Studio's plugin hosts, effects and plugins (vendored)
 
+**Changed for WL Studio (2026-12-27).** The plugins below are shown without `Lemon` in their names (`WL` in front where a
+module of the app has the name: WL Chorus, WL Filter, WL Flanger, WL Phaser, WL Slicer) and in WL Studio's own look:
+the colours of `os-theme/src/design.rs`, the dials, toggles, panels and mark of `os-ui/src/kit/lemon.rs`, and the
+matching colours in each editor's `src/view.rs`. Their CLAP and VST3 ids are upstream's, so songs open as before. The
+text below uses upstream's names. Lemon Studio is credited in the app's CREDITS.
+
 Honeydew hosts VST3, VST2 and CLAP plugins on the desktop with Lemon Studio's plugin hosting crates, taken from
 Lemon Studio (https://github.com/ItsAlphaNeon/Lemon-Studio, GPL-3.0-or-later, `LICENSE` beside this file) at commit
 `219ed4ee8bfb534b91282e3ef45ded438292eee8` (2026-10-18), `crates/os-host`, `crates/os-clap`, `crates/os-vst3` and

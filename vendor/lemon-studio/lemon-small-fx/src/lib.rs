@@ -140,7 +140,7 @@ pub struct Spec {
     pub name: &'static str,
     /// The wordmark's word: "SOFT CLIPPER".
     pub word: &'static str,
-    /// The About menu's line: "Lemon Studio's soft clipper".
+    /// The About menu's line: "WL Studio: soft clipper (based on Lemon Studio's)".
     pub about: &'static str,
     /// The settings in the original's saved order.
     pub settings: &'static [Setting],
@@ -371,7 +371,7 @@ mod tests {
                     assert_eq!((s.text)(k, back), t, "{} {} {v}", s.name, set.id);
                 }
             }
-            assert!(s.name.starts_with("Lemon "));
+            assert!(!s.name.starts_with("Lemon "));
         }
         let ids = [
             <soft_clipper::LemonSoftClipper as ClapPlugin>::CLAP_ID,
@@ -403,7 +403,7 @@ mod tests {
                 assert_ne!(classes[i], classes[j]);
             }
         }
-        assert_eq!(<balance::LemonBalance as Plugin>::NAME, "Lemon Balance");
+        assert_eq!(<balance::LemonBalance as Plugin>::NAME, "Balance");
     }
 
     /// The older pages' cards (their ranges end before the last number): 6 px apart, 8 px from the editor's sides and

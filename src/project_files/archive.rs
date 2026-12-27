@@ -2688,7 +2688,7 @@ mod tests {
             std::fs::write(file, tone(gain)).unwrap();
         }
         let mut song = Song::default();
-        let uid = crate::plugins::builtin::named("Lemon Sampler").uid;
+        let uid = crate::plugins::builtin::named("Sampler").uid;
         for file in [&inside, &outside] {
             song.add_channel(ChannelKind::Instrument);
             let channel = song.channels.last_mut().unwrap();

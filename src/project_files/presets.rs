@@ -180,7 +180,7 @@ pub fn module_folder(module: &ModuleInstance) -> Option<String> {
     use crate::ui::main_menu::library::{FORBIDDEN, check_folder_name};
     let plugin = (module.file.plugin.as_deref()).filter(|_| is_plugin(module.type_id));
     let forbidden = |c: char| FORBIDDEN.contains(c) || c.is_control();
-    let name = plugin.map(|p| p.name.trim().replace(forbidden, "_"));
+    let name = plugin.map(|p| p.shown_name().trim().replace(forbidden, "_"));
     (name.filter(|n| check_folder_name(n).is_ok()))
         .or_else(|| preset_folder(module.type_id).map(str::to_owned))
 }

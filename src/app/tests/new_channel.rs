@@ -110,7 +110,7 @@ fn drums_and_instrument_prompt_for_their_sound_from_the_plus_and_from_insert_cha
 
 #[test]
 fn a_plugin_pick_from_the_add_menu_creates_a_ready_instrument_track() {
-    let uid = crate::plugins::builtin::named("Lemon Trio").uid;
+    let uid = crate::plugins::builtin::named("Trio").uid;
     let item = add_channel_menu()
         .into_iter()
         .find(|item| item.id == Some(AddChannelPick::Plugin(uid)))
@@ -133,12 +133,12 @@ fn a_plugin_pick_from_the_add_menu_creates_a_ready_instrument_track() {
         };
         rig.click(center(&rig, Id::new(popup).with((item.col, item.row))));
         let channel = &rig.app.song.channels[at];
-        assert_eq!(channel.name, "Lemon Trio");
+        assert_eq!(channel.name, "Trio");
         assert_eq!(channel.lanes[0].clips.len(), 1);
         assert_eq!(channel.rack.modules.len(), 1);
         assert_eq!(
             channel.rack.modules[0].file.plugin.as_ref().unwrap().name,
-            "Lemon Trio"
+            "Trio"
         );
         assert_eq!(rig.app.selected_channel, at);
         assert_eq!(rig.app.history.steps(), steps + 1);

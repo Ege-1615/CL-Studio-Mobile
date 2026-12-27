@@ -49,7 +49,7 @@ fn rendered_energy(song: &Song) -> f32 {
 /// A note on each built-in synth sounds, with no NaN (the samplers play their samples in `tests/rt_alloc.rs`).
 #[test]
 fn a_built_in_lemon_trio_note_makes_sound() {
-    for name in ["Lemon Trio", "Citrus"] {
+    for name in ["Trio", "Citrus"] {
         let mut song = Song {
             tempo_bpm: 120.0,
             ..Song::default()
@@ -90,7 +90,7 @@ fn a_slide_note_glides_a_lemon_trio_note() {
         song.add_channel(ChannelKind::Instrument);
         let ch = &mut song.channels[1];
         let id = ch.id;
-        plugins::add(&mut ch.rack, id, &uid("Lemon Trio"), 0).unwrap();
+        plugins::add(&mut ch.rack, id, &uid("Trio"), 0).unwrap();
         let clip = ch.lanes[0].add_clip(0, 4.0);
         for &(pos, key, slide) in notes {
             clip.events.push(Event::Note {
@@ -159,7 +159,7 @@ fn the_lemon_vocoder_plays_its_sidechain_through_the_note() {
         }
         let ch = &mut song.channels[1];
         let id = ch.id;
-        let vocoder = plugins::add(&mut ch.rack, id, &uid("Lemon Vocoder"), 1).unwrap();
+        let vocoder = plugins::add(&mut ch.rack, id, &uid("Vocoder"), 1).unwrap();
         let module = ch.rack.get_mut(vocoder).unwrap();
         assert!(module.takes_key());
         // The modulator's own sound off: only the vocoded carrier is heard.
@@ -187,15 +187,15 @@ fn the_built_in_plugins_keep_their_settings_in_the_song_file() {
     song.add_channel(ChannelKind::Instrument);
     song.add_channel(ChannelKind::Instrument);
     let (a, b) = (song.channels[1].id, song.channels[2].id);
-    plugins::add(&mut song.channels[1].rack, a, &uid("Lemon Trio"), 0).unwrap();
+    plugins::add(&mut song.channels[1].rack, a, &uid("Trio"), 0).unwrap();
     plugins::add(
         &mut song.channels[1].rack,
         a,
-        &uid("Lemon Parametric EQ"),
+        &uid("Parametric EQ"),
         1,
     )
     .unwrap();
-    plugins::add(&mut song.channels[2].rack, b, &uid("Lemon Sampler"), 0).unwrap();
+    plugins::add(&mut song.channels[2].rack, b, &uid("Sampler"), 0).unwrap();
     assert_eq!(song.channels[1].rack.modules[1].type_id, PLUGIN_EFFECT);
     // Each one's first param to the far end of its range (a stepped one too): a knob move in the song reaches the
     // plugin, and its state follows.
@@ -242,8 +242,8 @@ fn an_installed_copy_of_a_built_in_plugin_is_hidden() {
     let file = |path: &str, format: &str, plugins: Vec<serde_json::Value>| serde_json::json!({ "path": path, "format": format, "status": "ok", "plugins": plugins });
     let trio_vst3 = "4F70656E53747564696F33784F736321";
     let cache = serde_json::json!({ "files": [
-        file("/plugins/Lemon Trio.clap", "clap", vec![record("org.openstudio.open-3x-osc", "Lemon Trio")]),
-        file("/plugins/Lemon Trio.vst3", "vst3", vec![record(trio_vst3, "Lemon Trio")]),
+        file("/plugins/Trio.clap", "clap", vec![record("org.openstudio.open-3x-osc", "Trio")]),
+        file("/plugins/Trio.vst3", "vst3", vec![record(trio_vst3, "Trio")]),
         file("/plugins/Other.clap", "clap", vec![record("com.example.other", "Other Synth")]),
     ]});
     plugins::load_cache(&cache.to_string());
@@ -254,7 +254,7 @@ fn an_installed_copy_of_a_built_in_plugin_is_hidden() {
     song.add_channel(ChannelKind::Instrument);
     let ch = &mut song.channels[1];
     let id = ch.id;
-    let module = plugins::add(&mut ch.rack, id, &uid("Lemon Trio"), 0).unwrap();
+    let module = plugins::add(&mut ch.rack, id, &uid("Trio"), 0).unwrap();
     let plugin = ch
         .rack
         .get_mut(module)
@@ -283,7 +283,7 @@ fn the_lemon_trio_editor_takes_a_drag_a_menu_and_a_typed_value() {
     song.add_channel(ChannelKind::Instrument);
     let ch = &mut song.channels[1];
     let id = ch.id;
-    let module = plugins::add(&mut ch.rack, id, &uid("Lemon Trio"), 0).unwrap();
+    let module = plugins::add(&mut ch.rack, id, &uid("Trio"), 0).unwrap();
     let names = &ch
         .rack
         .get(module)
@@ -451,7 +451,7 @@ fn a_built_in_plugins_state_length_is_the_hosts() {
     let mut song = Song::default();
     song.add_channel(ChannelKind::Instrument);
     let id = song.channels[1].id;
-    plugins::add(&mut song.channels[1].rack, id, &uid("Lemon Trio"), 0).unwrap();
+    plugins::add(&mut song.channels[1].rack, id, &uid("Trio"), 0).unwrap();
     let p = &mut song.channels[1].rack.modules[0].params[1];
     *p = if *p > 0.5 { 0.0 } else { 1.0 };
     let want = *p;

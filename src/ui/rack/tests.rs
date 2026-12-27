@@ -503,7 +503,7 @@ fn a_rack_preset_with_a_modulator_and_a_lemon_plugin_round_trips() {
     trio.file.plugin = Some(Box::new(PluginRef {
         format: "CLAP".into(),
         id: "org.openstudio.open-3x-osc".into(),
-        name: "Lemon Trio".into(),
+        name: "Trio".into(),
         state: vec![1, 2, 3].into(),
         params: vec![PluginParam {
             id: 9,

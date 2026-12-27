@@ -87,16 +87,16 @@ const LIMITER: &[P] = &[
 pub static MODULES: [ModuleSpec; 2] = [
     ModuleSpec::effect(
         lemon::REVERB,
-        "Lemon Reverb",
-        "Lemon Reverb",
+        "WL Reverb",
+        "WL Reverb",
         false,
         REVERB,
         &["ROOM", "TONE", "MIX"],
     ),
     ModuleSpec::effect(
         lemon::LIMITER,
-        "Lemon Limiter",
-        "Lemon Limiter",
+        "WL Limiter",
+        "WL Limiter",
         false,
         LIMITER,
         &["LIMIT", "COMP", "GATE"],

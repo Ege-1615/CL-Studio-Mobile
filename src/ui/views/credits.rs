@@ -23,7 +23,7 @@ const PLUGIN_HOSTS: &str = "VST3, VST2 and CLAP plugin hosting: Lemon Studio by 
 /// The credit of the Lemon Reverb and Lemon Limiter effects (`vendor/lemon-studio/os-engine/src/effects`) and the
 /// built-in Lemon plugins (`crate::plugins::builtin`).
 fn effects() -> String {
-    let mut names = vec!["Lemon Reverb", "Lemon Limiter"];
+    let mut names = vec!["WL Reverb", "WL Limiter"];
     names.extend(crate::plugins::builtin::all().iter().map(|b| b.name));
     let last = names.pop().unwrap_or_default();
     format!(

@@ -119,11 +119,13 @@ fn pick<'a>(assets: &'a [Asset], tag: &str, platform: &str, appimage: bool) -> O
     let version = tag.trim_start_matches('v');
     let names = match platform {
         "android" => vec![
+            format!("WL-Studio-{version}-Android.apk"),
             format!("honeydew-android-{version}-arm-base.apk"),
             format!("honeydew-android-{version}-arm.apk"),
         ],
         "windows-x86_64" => vec![
             format!("WL-Studio-Setup-{version}.exe"),
+            format!("WL-Studio-{version}-Windows.zip"),
             format!("honeydew-{tag}-{platform}-no-sounds.zip"),
         ],
         _ if appimage => vec![format!("honeydew-{tag}-{platform}.AppImage")],
@@ -744,6 +746,12 @@ mod tests {
         assert_eq!(picked("linux-x86_64", true), Some(names[3]));
         assert_eq!(picked("linux-x86_64-musl", false), Some(names[4]));
         assert_eq!(picked("windows-x86_64", false), Some(names[5]));
+        let apk = Asset {
+            name: "WL-Studio-0.4.10-Android.apk".into(),
+            ..Asset::default()
+        };
+        let with_apk = [&assets[..], &[apk.clone()]].concat();
+        assert_eq!(pick(&with_apk, "v0.4.10", "android", false), Some(&apk));
         let setup = Asset {
             name: "WL-Studio-Setup-0.4.10.exe".into(),
             ..Asset::default()

@@ -63,7 +63,7 @@ const FOOT: f32 = 253.0;
 /// The right edge of the cards (and of the wordmark).
 const RIGHT: f32 = 776.0;
 
-const RULE: Color = Color::rgb(0x3c3c3c);
+const RULE: Color = Color::rgb(0x253d45);
 const HEADING: Font = Font::condensed(11, 0).bold();
 const LABEL: Font = Font::new(10).bold();
 const HINT: Font = Font::new(11);
@@ -316,24 +316,24 @@ fn slider(ui: &mut Ui, id: &str, cap: &str, disabled: bool) {
         ui.c.fill_rrect(Rect::span(SLIDER_X0, x, SLIDER_Y - 1.0, SLIDER_Y + 1.0), 1.0, line.with_alpha(170));
     }
     let x = x.round();
-    ui.c.fill_rrect(Rect::new(x - 5.0, SLIDER_Y - 6.5, 10.0, 13.0), 3.5, Color::rgb(0x151515));
-    let (a, b) = if (st.hover || st.pressed) && !disabled { (0x7d7d7d, 0x575757) } else { (0x6f6f6f, 0x4c4c4c) };
+    ui.c.fill_rrect(Rect::new(x - 5.0, SLIDER_Y - 6.5, 10.0, 13.0), 3.5, Color::rgb(0x0b1519));
+    let (a, b) = if (st.hover || st.pressed) && !disabled { (0x5d7e8a, 0x3a5862) } else { (0x50707c, 0x314d57) };
     ui.c.fill_rect_gradient(Rect::new(x - 4.0, SLIDER_Y - 5.5, 8.0, 11.0), Color::rgb(a), Color::rgb(b), 2.5);
     ui.c.fill_rect(Rect::new(x - 0.5, SLIDER_Y - 3.5, 1.2, 7.0), line);
     caption(ui, (SLIDER_X0 + SLIDER_X1) / 2.0, SLIDER_Y + 11.0, cap, disabled, false);
     ui.hit(hr, target);
 }
 
-/// The wordmark on the foot's line (as Lemon Limiter's and Lemon Sampler's): the lemon mark and "LEMON" in lemon
+/// The wordmark on the foot's line (as Lemon Limiter's and Lemon Sampler's): the lemon mark and "WL" in lemon
 /// beside a large grey "DELAY", right edge on the cards'; returns its left edge.
 fn logo(ui: &mut Ui) -> f32 {
     let wb = lemon::spaced_width(ui.c, MARK_BIG, "DELAY", 2.0);
-    let ws = lemon::spaced_width(ui.c, MARK_SMALL, "LEMON", 2.5);
+    let ws = lemon::spaced_width(ui.c, MARK_SMALL, "WL", 2.5);
     let (lh_b, lh_s) = (ui.c.line_height(MARK_BIG), ui.c.line_height(MARK_SMALL));
     let bx = (RIGHT - wb).round();
     lemon::spaced(ui.c, MARK_BIG, bx, (FOOT - lh_b / 2.0).round(), plug::WORDMARK, "DELAY", 2.0);
     let sx = (bx - 8.0 - ws).round();
-    lemon::spaced(ui.c, MARK_SMALL, sx, (FOOT - lh_s / 2.0).round() + 1.0, brand::MAIN, "LEMON", 2.5);
+    lemon::spaced(ui.c, MARK_SMALL, sx, (FOOT - lh_s / 2.0).round() + 1.0, brand::MAIN, "WL", 2.5);
     let left = sx - 14.0;
     lemon::lemon_mark(ui.c, left + 5.0, FOOT, 4.0, brand::MAIN);
     ui.hit(Rect::span(left - 2.0, RIGHT, FOOT - 12.0, FOOT + 12.0), Target::Logo);
@@ -372,7 +372,7 @@ pub fn name(id: &str, m: &dyn Model) -> String {
 /// The hint line for a target.
 pub fn hint(t: &Target, m: &dyn Model) -> String {
     match t {
-        Target::Logo => "Lemon Delay".into(),
+        Target::Logo => "Delay".into(),
         t => format!("{}: {}", name(t.id(), m), m.text(t.id())),
     }
 }

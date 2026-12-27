@@ -1148,7 +1148,7 @@ fn a_lemon_trios_sample_picker_previews_each_pick_and_the_plugin_opens_the_last(
     rig.app.add_bare_channel(ChannelKind::Instrument, 0);
     let channel = &mut rig.app.song.channels[CHANNEL];
     let id = channel.id;
-    let uid = crate::plugins::builtin::named("Lemon Trio").uid;
+    let uid = crate::plugins::builtin::named("Trio").uid;
     let module = crate::plugins::add(&mut channel.rack, id, uid, 0).unwrap();
     rig.app.song_edited(SongEdit::Final, 0);
     let (kick, snare) = ("My Samples/Kick.wav", "My Samples/Snare.wav");

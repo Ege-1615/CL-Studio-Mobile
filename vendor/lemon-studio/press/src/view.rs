@@ -318,7 +318,7 @@ fn tab(ui: &mut Ui, r: Rect, t: Target, label: &str, sel: bool, ink: Option<Colo
     if sel {
         lemon::outlined(ui.c, pill, 5.0, plug::FIELD_LINE, plug::FIELD);
     } else if hot {
-        ui.c.fill_rrect(pill, 5.0, Color::rgb(0x333333));
+        ui.c.fill_rrect(pill, 5.0, Color::rgb(0x1f343b));
     }
     let col = if sel { ACCENT } else if hot { TEXT } else { ink.unwrap_or(DIM) };
     ui.c.text_center(SMALL.bold(), r, col, label);
@@ -733,7 +733,7 @@ fn info(ui: &mut Ui) {
     let mid = emblem(ui, w / 2.0, h / 2.0 - 45.0, true, Font::condensed(32, 0).bold(), 9.0);
     let v = format!("Version {}", ui.m.version);
     ui.c.text_center(LABEL, Rect::new(0.0, mid.bottom() + 8.0, w, 16.0), DIM, &v);
-    ui.c.text_center(LABEL, Rect::new(0.0, mid.bottom() + 26.0, w, 16.0), DIM, "Lemon Studio's multiband maximiser");
+    ui.c.text_center(LABEL, Rect::new(0.0, mid.bottom() + 26.0, w, 16.0), DIM, "WL Studio: multiband maximiser (based on Lemon Studio's)");
     ui.c.text_center(SMALL, Rect::new(0.0, h - 30.0, w, 16.0), FAINT, "Click to return");
     ui.hit(Rect::new(0.0, 0.0, w, h), Target::Cover);
 }
