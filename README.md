@@ -41,7 +41,7 @@ FL Studio Mobile demo projects, opened as `.flm` files.
 
 ## Download
 
-**[Latest version](https://github.com/Ege-1615/WL-Studio-Mobile/releases/latest)**, Android and Windows together:
+**[Latest version](https://github.com/MysticMoonless/WL-Studio-Mobile/releases/latest)**, Android and Windows together:
 
 | | File | |
 |---|---|---|
