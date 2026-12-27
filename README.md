@@ -4,6 +4,8 @@
 
 <p align="center"><img src="https://raw.githubusercontent.com/MysticMoonless/WL-Studio-Mobile/android-build/assets/screenshots/wl-studio-plugins.webp" width="100%" alt="Nine of the WL Studio Plugins"><br><b>WL Studio Plugins</b></p>
 
+<p align="center"><img src="https://raw.githubusercontent.com/MysticMoonless/WL-Studio-Mobile/android-build/assets/screenshots/wl-studio-pc.webp" width="100%" alt="The PC interface"><br><b>The PC interface</b> (the Mobile one is a setting away)</p>
+
 ## Download
 
 **[Latest version](https://github.com/MysticMoonless/WL-Studio-Mobile/releases/latest)**, Android and Windows together:
@@ -20,13 +22,14 @@ version only: Android can't run them.
 
 ## What it does
 
+- Two interfaces, Mobile and PC (SETTINGS > `Interface:`)
 - Opens `.flp`, `.flm` and `.mid` projects and saves `.flp` with slide notes
 - 23 WL Studio Plugins (synths, samplers, effects) and six effects of its own
 - VST2, VST3 and CLAP plugins on Windows, with slide notes; `.sf2` and `.dwp` instruments
 - Time stretch and pitch for samples, and a smooth-sound mode for heavy projects
 - Download Plugin: unpacks a plugin's setup file; phones take the sounds and presets out of it
 - Automation clips, tempo changes, a slicer with slide notes
-- English, Vietnamese, Japanese and Russian (not every screen is translated yet)
+- English, Turkish, Spanish, Vietnamese, Japanese and Russian (not every screen is translated yet)
 
 ## Source code
 
