@@ -452,6 +452,13 @@ impl HoneydewApp {
         app
     }
 
+    /// Opens the project at `path` once the start is over, as if it were dropped on the window (WL Studio: a file
+    /// double-clicked in the file manager).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_at_start(&mut self, path: std::path::PathBuf) {
+        self.files.open_dropped(path);
+    }
+
     /// The app with the settings `storage` holds, kept there as they change.
     fn with_storage(storage: Option<Box<dyn eframe::Storage>>) -> Self {
         let mut settings = storage

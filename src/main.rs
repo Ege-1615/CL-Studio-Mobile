@@ -15,7 +15,7 @@ fn main() -> eframe::Result {
     #[cfg(target_os = "ios")]
     honeydew::ios::start();
     let icon = include_bytes!("../assets/branding/honeydew-256.png");
-    let options = eframe::NativeOptions {
+    let options = || eframe::NativeOptions {
         // A landscape phone shape: about 36.6 U x 16.9 U at U = 32.
         viewport: eframe::egui::ViewportBuilder::default()
             .with_inner_size([1170.0, 540.0])
@@ -25,13 +25,38 @@ fn main() -> eframe::Result {
             .with_app_id("honeydew")
             // X11, Windows and macOS show this one.
             .with_icon(eframe::icon_data::from_png_bytes(icon).expect("our icon is a PNG")),
+        // OpenGL first, as everywhere; Windows also has Direct3D 12 (below).
+        #[cfg(not(target_os = "ios"))]
+        renderer: eframe::Renderer::Glow,
         ..Default::default()
     };
-    let result = eframe::run_native(
-        honeydew::APP_NAME,
-        options,
-        Box::new(|cc| Ok(Box::new(honeydew::app::HoneydewApp::new(cc)))),
-    );
+    // A project double-clicked in the file manager, or dropped on the app's icon (WL Studio).
+    let file = std::env::args_os().nth(1).map(std::path::PathBuf::from);
+    let file = file.and_then(|f| std::path::absolute(f).ok().filter(|f| f.is_file()));
+    let run = |options| {
+        let file = file.clone();
+        eframe::run_native(
+            honeydew::APP_NAME,
+            options,
+            Box::new(|cc| {
+                let mut app = honeydew::app::HoneydewApp::new(cc);
+                if let Some(file) = file {
+                    app.open_at_start(file);
+                }
+                Ok(Box::new(app))
+            }),
+        )
+    };
+    let result = run(options());
+    // No OpenGL (a virtual machine, a remote desktop, an old driver): Direct3D 12, which Windows can also draw itself.
+    #[cfg(target_os = "windows")]
+    let result = result.or_else(|error| {
+        eprintln!("OpenGL: {error}. Trying Direct3D 12.");
+        run(eframe::NativeOptions {
+            renderer: eframe::Renderer::Wgpu,
+            ..options()
+        })
+    });
     #[cfg(target_os = "windows")]
     if let Err(error) = &result {
         rfd::MessageDialog::new()

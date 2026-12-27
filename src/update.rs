@@ -121,6 +121,10 @@ fn pick<'a>(assets: &'a [Asset], tag: &str, platform: &str, appimage: bool) -> O
             format!("honeydew-android-{version}-arm-base.apk"),
             format!("honeydew-android-{version}-arm.apk"),
         ],
+        "windows-x86_64" => vec![
+            format!("WL-Studio-Setup-{version}.exe"),
+            format!("honeydew-{tag}-{platform}-no-sounds.zip"),
+        ],
         _ if appimage => vec![format!("honeydew-{tag}-{platform}.AppImage")],
         _ => ["tar.gz", "zip"]
             .map(|ext| format!("honeydew-{tag}-{platform}-no-sounds.{ext}"))
@@ -479,6 +483,15 @@ fn installed(to: &Path) -> io::Result<String> {
         fs::rename(to, &appimage)?;
         return Ok(format!("Updated. Restart {} to use it.", crate::APP_NAME));
     }
+    // WL Studio: the Windows installer opens by itself; it asks before it closes the app.
+    #[cfg(windows)]
+    if name.ends_with(".exe") {
+        std::process::Command::new(to).spawn()?;
+        return Ok(format!(
+            "The installer is open. Save your song and quit {} first.",
+            crate::APP_NAME
+        ));
+    }
     let _ = crate::ui::main_menu::reveal(to);
     Ok(format!(
         "Saved to {}. Quit {} and use the new download.",
@@ -730,6 +743,15 @@ mod tests {
         assert_eq!(picked("linux-x86_64", true), Some(names[3]));
         assert_eq!(picked("linux-x86_64-musl", false), Some(names[4]));
         assert_eq!(picked("windows-x86_64", false), Some(names[5]));
+        let setup = Asset {
+            name: "WL-Studio-Setup-0.4.10.exe".into(),
+            ..Asset::default()
+        };
+        let with_setup = [&assets[..], &[setup.clone()]].concat();
+        assert_eq!(
+            pick(&with_setup, "v0.4.10", "windows-x86_64", false),
+            Some(&setup)
+        );
         assert_eq!(picked("android", false), Some(names[8]));
         // Not in this release: none rather than another platform's.
         assert_eq!(picked("windows-arm64", false), None);

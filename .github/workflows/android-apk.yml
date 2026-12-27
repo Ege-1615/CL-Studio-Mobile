@@ -88,17 +88,63 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows
+      # The C runtime inside the program: it runs without the Visual C++ package.
       - run: cargo build --release --locked --bin honeydew-native
+        env:
+          RUSTFLAGS: -Ctarget-feature=+crt-static
       - name: Package
         shell: bash
         run: |
           mkdir -p "WL Studio"
           cp target/release/honeydew-native.exe "WL Studio/WL Studio.exe"
           cp LICENSE THIRD_PARTY_NOTICES.md "WL Studio/"
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Host }
+          & $iscc "/DVersion=0.6.${{ github.run_number }}" "/DApp=$PWD\WL Studio" "/DOut=$PWD\setup" assets\windows\installer.iss
+          if ($LASTEXITCODE) { exit 1 }
+      # Installed by its installer, the app must start, open a project it is given and keep running.
+      - name: Try it
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem setup\*.exe
+          $done = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if ($done.ExitCode) { throw "the installer ended with $($done.ExitCode)" }
+          $exe = "$env:LOCALAPPDATA\Programs\WL Studio\WL Studio.exe"
+          (Get-Item $exe).VersionInfo | Format-List ProductName, FileVersion | Out-Host
+          $song = Get-ChildItem tests\fixtures -Recurse -Filter *.flm | Select-Object -First 1
+          Write-Host "opens $($song.FullName)"
+          $app = Start-Process $exe -ArgumentList "`"$($song.FullName)`"" -PassThru -RedirectStandardError err.txt
+          Start-Sleep 25
+          $app.Refresh()
+          Get-Content err.txt | Out-Host
+          if ($app.HasExited) { throw "WL Studio ended with $($app.ExitCode)" }
+          Write-Host "window: '$($app.MainWindowTitle)', memory: $([int]($app.WorkingSet64 / 1MB)) MB, responding: $($app.Responding)"
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          Get-Process | Where-Object MainWindowTitle | ForEach-Object { Write-Host "$($_.Name): $($_.MainWindowTitle)" }
+          $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $shot = New-Object System.Drawing.Bitmap $area.Width, $area.Height
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
+          $shot.Save("$PWD\screen.png")
+          if ($app.MainWindowTitle -notlike '*WL Studio*' -or $app.MainWindowTitle -like '*could not start*') { throw 'no app window' }
+          $app.Kill()
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screen
+          path: screen.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: windows
           path: WL Studio
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-setup
+          path: setup
           if-no-files-found: error
 
   # The release the app's UPDATES tab offers: named as `src/update.rs` looks for them.
@@ -121,5 +167,6 @@ jobs:
           mkdir out
           cp built/android-apk/*.apk "out/honeydew-android-$version-arm-base.apk"
           (cd built && mv windows "WL Studio" && zip -qr "../out/honeydew-v$version-windows-x86_64-no-sounds.zip" "WL Studio")
+          cp built/windows-setup/*.exe out/
           git log -1 --format=%b > notes.md
           gh release create "v$version" out/* --target "$GITHUB_SHA" --title "WL Studio $version" --notes-file notes.md --latest

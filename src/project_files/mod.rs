@@ -694,6 +694,17 @@ impl ProjectFiles {
     /// whether the song had unsaved changes and its file's path ([`RECENT_HEAD`]), which a start restores
     /// ([`Self::restore_recent`]). Only on disk: where the session keeps copies (the web) there is none. A failure is
     /// logged.
+    /// The project at `path` as if dropped on the window; no project, nothing.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn open_dropped(&mut self, path: PathBuf) {
+        if is_project(&path) {
+            self.drop_waiting = Some(eframe::egui::DroppedFile {
+                path: Some(path),
+                ..Default::default()
+            });
+        }
+    }
+
     pub(crate) fn autosave(&mut self, song: Song) {
         (self.recent_touched, self.recent_due) = (false, None);
         #[cfg(not(target_arch = "wasm32"))]

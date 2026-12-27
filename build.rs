@@ -29,6 +29,18 @@ fn main() {
             println!("cargo::rustc-cfg={name}");
         }
     }
+    // The Windows app's icon and its Properties page. Only built on Windows, whose SDK has the resource compiler.
+    #[cfg(windows)]
+    if os == "windows" {
+        println!("cargo::rerun-if-changed=assets/windows/wl-studio.ico");
+        let mut resource = winresource::WindowsResource::new();
+        resource
+            .set_icon("assets/windows/wl-studio.ico")
+            .set("ProductName", "WL Studio")
+            .set("FileDescription", "WL Studio")
+            .set("LegalCopyright", "GPL-3.0-or-later; based on Honeydew");
+        resource.compile().expect("the Windows resources");
+    }
     println!("cargo::rerun-if-changed=assets/fonts");
     if Path::new("assets/fonts/OpenSans_SemiCondensed-SemiBold.ttf").exists() {
         println!("cargo::rustc-cfg=has_app_font");
