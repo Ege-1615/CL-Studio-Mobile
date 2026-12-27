@@ -22,7 +22,9 @@ version only: Android can't run them.
 
 - Opens `.flp`, `.flm` and `.mid` projects and saves `.flp` with slide notes
 - 23 WL Studio Plugins (synths, samplers, effects) and six effects of its own
-- VST2 and VST3 plugins on Windows, `.sf2` and `.dwp` instruments
+- VST2, VST3 and CLAP plugins on Windows, with slide notes; `.sf2` and `.dwp` instruments
+- Time stretch and pitch for samples, and a smooth-sound mode for heavy projects
+- Download Plugin: unpacks a plugin's setup file; phones take the sounds and presets out of it
 - Automation clips, tempo changes, a slicer with slide notes
 - English, Vietnamese, Japanese and Russian (not every screen is translated yet)
 
