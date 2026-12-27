@@ -5,11 +5,14 @@
 //! the transport stands or something records ([`set_short`]).
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::time::Duration;
 
-/// The most queued, frames: 341 ms at 48 kHz, which the output clock's ring holds beside a device's own latency
-/// (`device::LATENCY_SLOTS`).
-pub const FRAMES: usize = 16_384;
+/// Queued while the transport runs, frames: 512 ms at 48 kHz.
+pub const FRAMES: usize = 24_576;
+/// The most queued: a queue that ran out grows by half, up to this (0.85 s at 48 kHz), which the output clock's ring
+/// holds beside a device's own latency (`device::LATENCY_SLOTS`).
+pub const MOST: usize = 40_960;
 /// The least kept queued, frames: 43 ms at 48 kHz (and two of the device's callbacks, where those are longer).
 pub const SHORT: usize = 2048;
 /// The frames the old sound fades out over when the queue is dropped ([`Queue::drop_queued`]).
@@ -37,12 +40,17 @@ pub(crate) fn short() -> bool {
 }
 
 thread_local! {
-    static AHEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static AHEAD: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
-/// Whether this thread renders ahead: it may wait where a device's callback must not.
-pub fn rendering_ahead() -> bool {
+/// How long this thread may wait for something now, as it renders ahead: until the queue runs low. `None` on any other
+/// thread, a device's callback too, which must not wait.
+pub fn patience() -> Option<Duration> {
     AHEAD.get()
+}
+
+pub(crate) fn set_patience(queued: Duration) {
+    AHEAD.set(Some(queued.mul_f32(0.6)));
 }
 
 /// The queue of interleaved samples: one thread writes, one reads, neither waits.
@@ -56,12 +64,14 @@ pub(crate) struct Queue {
     from: AtomicU64,
     /// The device's largest callback so far, frames.
     callback: AtomicU32,
+    /// The frames to queue while the transport runs: [`FRAMES`], more once that ran out.
+    long: AtomicUsize,
 }
 
 impl Queue {
     pub fn new(channels: usize) -> Self {
         Self {
-            samples: (0..(2 * FRAMES * channels).next_power_of_two())
+            samples: (0..(2 * MOST * channels).next_power_of_two())
                 .map(|_| AtomicU32::new(0))
                 .collect(),
             channels: channels.max(1),
@@ -69,6 +79,7 @@ impl Queue {
             read: AtomicU64::new(0),
             from: AtomicU64::new(0),
             callback: AtomicU32::new(0),
+            long: AtomicUsize::new(FRAMES),
         }
     }
 
@@ -86,7 +97,7 @@ impl Queue {
     pub fn target(&self, rolling: bool) -> usize {
         let least = SHORT.max(2 * self.callback.load(Ordering::Relaxed) as usize);
         match rolling && !short() {
-            true => FRAMES.max(least),
+            true => self.long.load(Ordering::Relaxed).max(least),
             false => least,
         }
         .min(self.samples.len() / self.channels / 2)
@@ -135,7 +146,13 @@ impl Queue {
             *o = *o * k + was * (1.0 - k);
         }
         self.read.store(at + n as u64, Ordering::Release);
-        n < output.len() && written > 0
+        let short = n < output.len() && written > 0;
+        // It ran out: keep more from now on.
+        if short {
+            let long = self.long.load(Ordering::Relaxed);
+            (self.long).store((long + long / 2).min(MOST), Ordering::Relaxed);
+        }
+        short
     }
 }
 
@@ -160,11 +177,11 @@ impl Thread {
         let handle = std::thread::Builder::new()
             .name("wl-render-ahead".into())
             .spawn(move || {
-                AHEAD.set(true);
+                AHEAD.set(Some(Duration::ZERO));
                 raise_priority();
                 while !stopped.load(Ordering::Acquire) {
                     if !step(&written) {
-                        std::thread::park_timeout(std::time::Duration::from_millis(100));
+                        std::thread::park_timeout(Duration::from_millis(100));
                     }
                 }
             })?;
@@ -245,7 +262,7 @@ mod tests {
             assert!(!queue.read(&mut out));
             assert!(out.iter().all(|&s| s == round as f32), "{round}");
         }
-        for _ in 0..100 {
+        for _ in 0..200 {
             queue.write(&vec![5.0; 1000]);
         }
         assert_eq!(queue.queued(), queue.samples.len());
@@ -255,6 +272,12 @@ mod tests {
     fn it_queues_far_ahead_only_while_the_transport_rolls() {
         let queue = Queue::new(2);
         assert_eq!((queue.target(false), queue.target(true)), (SHORT, FRAMES));
+        // Running out makes it queue more, up to a limit.
+        queue.write(&[0.0; 2]);
+        for more in [FRAMES * 3 / 2, MOST, MOST] {
+            assert!(queue.read(&mut [0.0; 8]));
+            assert_eq!(queue.target(true), more);
+        }
         queue.read(&mut vec![0.0; 2 * 3000]);
         assert_eq!(queue.target(false), 6000);
     }
@@ -263,11 +286,11 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn slow_blocks_do_not_break_the_sound() {
-        use std::time::{Duration, Instant};
+        use std::time::Instant;
         let queue = Arc::new(Queue::new(1));
         let mut n = 0u32;
         let thread = Thread::start(queue.clone(), move |queue| {
-            assert!(rendering_ahead());
+            assert!(patience().is_some());
             if queue.queued() >= queue.target(true) {
                 return false;
             }

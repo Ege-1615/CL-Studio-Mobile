@@ -4648,12 +4648,12 @@ mod tests {
         assert_eq!(rig.screen.clips.group, [DRUM_CLIP, SYNTH_CLIP]);
         rig.frame(vec![button(to, false)]);
         assert!(rig.rect_of(Id::new(("clip_button", 0_usize))).is_some());
-        // The group's Delete takes both, as one edit.
-        assert_eq!(
-            rig.click_id(Id::new(("clip_button", 2_usize))).0,
-            Some(SongEdit::Final)
-        );
-        assert!(rig.clips(1).is_empty() && rig.clips(2).is_empty());
+        // The group's Delete would empty both channels: it asks the app first, and takes nothing yet.
+        assert_eq!(rig.click_id(Id::new(("clip_button", 2_usize))).0, None);
+        let asked = rig.screen.clips.emptied.take().expect("the question");
+        assert_eq!(asked.0, [DRUM_CLIP, SYNTH_CLIP]);
+        assert_eq!(asked.1.channels, [1, 2]);
+        assert_eq!((rig.clips(1).len(), rig.clips(2).len()), (1, 1));
     }
 
     #[test]
@@ -6390,7 +6390,7 @@ mod tests {
         assert_eq!(rig.current_clip(), Some(SYNTH_CLIP));
         assert_eq!(rig.starts(2), [(1, 512)]);
         // With no clip there, `Add clip`: a bar on the cursor's track from its beat, current and selected.
-        assert_eq!(rig.key(Key::Delete, Modifiers::NONE), Some(SongEdit::Final));
+        assert_eq!(rig.key(Key::X, Modifiers::COMMAND), Some(SongEdit::Final));
         assert_eq!(rig.key(Key::Enter, Modifiers::NONE), Some(SongEdit::Final));
         assert_eq!(rig.starts(2), [(2, 768)]);
         assert_eq!(rig.clips(2)[0].loop_len_beats, 4.0);
@@ -6484,12 +6484,12 @@ mod tests {
         assert_eq!(rig.starts(2), [(1, 512), (2, 512)]);
         // Add clip with no clip at the cursor (both gone): on beat 4 too.
         rig.screen.clips.selected = Some(SYNTH_CLIP);
-        rig.key(Key::Delete, Modifiers::NONE);
+        rig.key(Key::X, cmd);
         rig.screen.clips.selected = Some(ClipRef {
             id: 2,
             ..SYNTH_CLIP
         });
-        rig.key(Key::Delete, Modifiers::NONE);
+        rig.key(Key::X, cmd);
         assert_eq!(rig.key(Key::Enter, Modifiers::NONE), Some(SongEdit::Final));
         assert_eq!(rig.starts(2), [(3, 512)]);
     }

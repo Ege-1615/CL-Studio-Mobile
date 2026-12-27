@@ -58,15 +58,38 @@ pub(crate) fn begin_callback(frames: usize, sample_rate: f32) -> CallbackWait {
     }
 }
 
+/// The wait window under way on this thread, for the workers that process its racks ([`share_wait`]).
+#[cfg_attr(not(multi_core), allow(dead_code))]
+#[derive(Clone, Copy)]
+pub(crate) struct Wait(#[cfg(not(target_arch = "wasm32"))] Option<Instant>);
+
+#[cfg_attr(not(multi_core), allow(dead_code))]
+pub(crate) fn wait_window() -> Wait {
+    Wait(
+        #[cfg(not(target_arch = "wasm32"))]
+        LOCK_DEADLINE.get(),
+    )
+}
+
+/// Gives this thread the window `wait` until the guard goes.
+#[cfg_attr(not(multi_core), allow(dead_code))]
+pub(crate) fn share_wait(wait: Wait) -> CallbackWait {
+    let _ = wait;
+    CallbackWait {
+        #[cfg(not(target_arch = "wasm32"))]
+        previous: LOCK_DEADLINE.replace(wait.0),
+    }
+}
+
 /// At most 3 ms, and at most a quarter of the device buffer's duration.
 #[cfg(not(target_arch = "wasm32"))]
 fn wait_limit(frames: usize, sample_rate: f32) -> Duration {
     if frames == 0 || !sample_rate.is_finite() || sample_rate <= 0.0 {
         return Duration::ZERO;
     }
-    // Rendered ahead of the device, there is time to wait for a plugin its window holds.
-    if honeydew_audio::ahead::rendering_ahead() {
-        return Duration::from_millis(40);
+    // Rendered ahead of the device, there is time to wait for a plugin its window or a save holds.
+    if let Some(patience) = honeydew_audio::ahead::patience() {
+        return patience.max(Duration::from_millis(3));
     }
     Duration::from_secs_f64((frames as f64 / f64::from(sample_rate) / 4.0).min(0.003))
 }
@@ -93,6 +116,11 @@ fn lock_plugin<T: ?Sized>(plugin: &Mutex<T>) -> Option<MutexGuard<'_, T>> {
         if !can_wait {
             break;
         }
+        // Rendering ahead it may be long: the thread that holds the plugin may need this core.
+        #[cfg(not(target_arch = "wasm32"))]
+        if honeydew_audio::ahead::on() {
+            std::thread::sleep(Duration::from_micros(200));
+        }
         std::hint::spin_loop();
     }
     LOCK_MISSES.fetch_add(1, Ordering::Relaxed);
@@ -117,6 +145,39 @@ pub(crate) struct ParamShared {
     /// Where its slides have the plugin, which outlives an engine build as the plugin does. Taken only with the plugin's
     /// lock held, so nothing waits for it.
     bend: Mutex<Bend>,
+    /// Its window is open: it may sound by itself (a key clicked there), so it never rests ([`Rest`]).
+    awake: AtomicBool,
+}
+
+/// `Smooth sound` (WL Studio): a plugin that has been silent for a while, with nothing to do, is not run until it has: its
+/// share of the processor goes to those that sound.
+#[derive(Default)]
+struct Rest {
+    /// Off in a render, which leaves out nothing.
+    allowed: bool,
+    /// The frames it has been silent for.
+    silent: u64,
+}
+
+impl Rest {
+    /// Silent this long, seconds, it rests.
+    const AFTER: u64 = 4;
+
+    fn rests(&self, params: &ParamShared, rate: u32) -> bool {
+        self.allowed
+            && honeydew_audio::ahead::on()
+            && self.silent > Self::AFTER * u64::from(rate)
+            && !params.any.load(Ordering::Relaxed)
+            && !params.awake.load(Ordering::Relaxed)
+    }
+
+    /// A block of `left` and `right` went by.
+    fn heard(&mut self, left: &[f32], right: &[f32]) {
+        match left.iter().chain(right).all(|s| s.abs() < 1e-5) {
+            true => self.silent += left.len() as u64,
+            false => self.silent = 0,
+        }
+    }
 }
 
 /// Channel params 4..=134: Pitch Bend, Aftertouch, an unused one and the 128 MIDI CCs.
@@ -136,7 +197,12 @@ impl ParamShared {
             }),
             slide_range: AtomicU8::new(0),
             bend: Mutex::new(Bend::new()),
+            awake: AtomicBool::new(false),
         }
+    }
+
+    pub(crate) fn set_awake(&self, awake: bool) {
+        self.awake.store(awake, Ordering::Relaxed);
     }
 
     pub(crate) fn set_slide_range(&self, semitones: u8) {
@@ -236,6 +302,9 @@ pub(crate) struct PluginInstrument {
     slide: Option<f32>,
     /// How the plugin takes a slide.
     glide: Glide,
+    rest: Rest,
+    /// It has had a note: one that has not may play by itself, with the transport.
+    played: bool,
     reset: bool,
     /// It takes the sustain pedal itself ([`Instrument::takes_pedal`]).
     pedal: bool,
@@ -370,6 +439,8 @@ impl PluginInstrument {
         let glide = plugin.lock().map_or(Glide::PerNote, |p| p.glide());
         Self {
             glide,
+            rest: Rest::default(),
+            played: false,
             plugin,
             params,
             rate,
@@ -384,6 +455,12 @@ impl PluginInstrument {
             left: vec![0.0; max_block.max(1)],
             right: vec![0.0; max_block.max(1)],
         }
+    }
+
+    /// Lets it rest while it is silent ([`Rest`]).
+    pub(crate) fn resting(mut self, allowed: bool) -> Self {
+        self.rest.allowed = allowed;
+        self
     }
 
     fn push(&mut self, event: Pending) {
@@ -406,6 +483,7 @@ impl Instrument for PluginInstrument {
         let key = key.min(127);
         self.held[usize::from(key)] = true;
         self.ringing[usize::from(key)] = true;
+        self.played = true;
         self.push(Pending::On(key, velocity.clamp(0.0, 1.0)));
     }
 
@@ -432,6 +510,10 @@ impl Instrument for PluginInstrument {
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
+        let idle = self.queued == 0 && self.slide.is_none() && !self.held.contains(&true);
+        if idle && self.played && self.rest.rests(&self.params, self.rate) {
+            return;
+        }
         let Some(mut plugin) = lock_plugin(&self.plugin) else {
             return;
         };
@@ -491,6 +573,7 @@ impl Instrument for PluginInstrument {
             l.fill(0.0);
             r.fill(0.0);
             plugin.process(self.rate, l, r);
+            self.rest.heard(l, r);
             for (o, s) in out_l.iter_mut().zip(l.iter()) {
                 *o += s;
             }
@@ -546,6 +629,7 @@ pub(crate) struct PluginEffect {
     reset: bool,
     /// A controller plugin's output 0 as its last block left it ([`ExternalEffect::control`]).
     control: Option<f32>,
+    rest: Rest,
 }
 
 impl PluginEffect {
@@ -562,7 +646,14 @@ impl PluginEffect {
             numerator,
             reset: false,
             control: None,
+            rest: Rest::default(),
         }
+    }
+
+    /// Lets it rest while it is silent ([`Rest`]).
+    pub(crate) fn resting(mut self, allowed: bool) -> Self {
+        self.rest.allowed = allowed;
+        self
     }
 }
 
@@ -585,6 +676,14 @@ impl ExternalEffect for PluginEffect {
         key: Option<(&[f32], &[f32])>,
         context: ProcessContext,
     ) {
+        // Sound going in wakes it; silent on both sides it may rest.
+        let silent = |s: &[f32]| s.iter().all(|s| s.abs() < 1e-5);
+        let quiet = silent(left) && silent(right) && key.is_none_or(|k| silent(k.0) && silent(k.1));
+        if !quiet {
+            self.rest.silent = 0;
+        } else if self.control.is_none() && self.rest.rests(&self.params, self.rate) {
+            return;
+        }
         let Some(mut plugin) = lock_plugin(&self.plugin) else {
             return;
         };
@@ -597,6 +696,9 @@ impl ExternalEffect for PluginEffect {
         }
         plugin.process_fx_keyed(self.rate, left, right, key);
         self.control = plugin.control_fx(0);
+        if quiet {
+            self.rest.heard(left, right);
+        }
     }
 
     fn reset(&mut self) {
@@ -733,6 +835,51 @@ mod wait_tests {
             format!("{rpn}, on 60, bend 4096, bend 8191, off 60, bend 0, on 62")
         );
         assert!(slid(Glide::PerNote, 12, &[12.0]).contains("bend 8191"));
+    }
+
+    /// The workers wait for a plugin as the thread they render for does.
+    #[test]
+    fn a_shared_wait_window_lasts_as_long_as_its_guard() {
+        let callback = begin_callback(1024, 48_000.0);
+        let wait = wait_window();
+        std::thread::spawn(move || {
+            assert_eq!(LOCK_DEADLINE.get(), None);
+            let guard = share_wait(wait);
+            assert_eq!(LOCK_DEADLINE.get(), wait.0);
+            drop(guard);
+            assert_eq!(LOCK_DEADLINE.get(), None);
+        })
+        .join()
+        .unwrap();
+        drop(callback);
+    }
+
+    #[test]
+    fn a_plugin_rests_only_after_seconds_of_silence_with_nothing_to_do() {
+        honeydew_audio::ahead::set(true);
+        let params = ParamShared::new(&[0.5]);
+        let mut rest = Rest {
+            allowed: true,
+            silent: 0,
+        };
+        rest.heard(&[0.0; 512], &[0.0; 512]);
+        assert!(!rest.rests(&params, 48_000));
+        rest.silent = 5 * 48_000;
+        assert!(rest.rests(&params, 48_000));
+        params.set(0, 0.7);
+        assert!(!rest.rests(&params, 48_000), "a param moved");
+        params.flush(|_, _| {});
+        params.set_awake(true);
+        assert!(!rest.rests(&params, 48_000), "its window is open");
+        params.set_awake(false);
+        rest.heard(&[0.5; 512], &[0.0; 512]);
+        assert!(!rest.rests(&params, 48_000), "it sounded");
+        rest = Rest {
+            allowed: false,
+            silent: 5 * 48_000,
+        };
+        assert!(!rest.rests(&params, 48_000), "never in a render");
+        honeydew_audio::ahead::set(false);
     }
 
     #[test]

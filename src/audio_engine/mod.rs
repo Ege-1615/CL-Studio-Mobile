@@ -882,7 +882,8 @@ impl SongAudioEngine {
         let _ = frames;
         #[cfg(multi_core)]
         if self.multi_core
-            && frames >= 128
+            // Rendered ahead, a short stretch between two events is worth sharing out too.
+            && frames >= if honeydew_audio::ahead::on() { 32 } else { 128 }
             && self.mixer.has_parallel_stage()
             && let Some(pool) = parallel::pool()
         {
@@ -894,6 +895,7 @@ impl SongAudioEngine {
             );
             let processors = audio.channels_mut();
             let stages = mixer.stage_of();
+            let wait = crate::plugins::wait_window();
             for stage in 0..mixer.stages().len() {
                 if let [index] = mixer.stages()[stage].as_slice() {
                     let buffer = &mut buffers[*index];
@@ -920,6 +922,7 @@ impl SongAudioEngine {
                         .enumerate()
                         .filter(|(index, _)| stages[*index] == stage)
                         .try_for_each(|(_, ((audio, instruments), buffer))| {
+                            let _wait = crate::plugins::share_wait(wait);
                             process_rack(
                                 audio,
                                 instruments,

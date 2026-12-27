@@ -16,12 +16,12 @@ use crate::smf::{self, import::ImportOpts};
 use crate::song::{
     Channel, ChannelKind, DrumGrid, DrumKit, Lane, LaneKind, PPQ, SamplerSlot, Song,
 };
-use crate::ui::clips::{ClipRef, Emptied};
+use crate::ui::clips::{delete_clips, ClipRef, Emptied};
 use crate::ui::preview::ClipKey;
 use crate::ui::rack::PresetTarget;
 use crate::ui::track_menu::TrackOp;
 use crate::ui::views::sample_picker::{playing, replace_sample};
-use crate::ui::views::{self, Nav, Overlay, SongEdit, View};
+use crate::ui::views::{self, Answer, Nav, Overlay, SongEdit, View};
 
 const DELETE_CHANNEL_TAG: &str = "delete channel";
 const DELETE_TRACK_TAG: &str = "delete empty tracks";
@@ -38,11 +38,12 @@ const LISTED: usize = 4;
 pub(super) enum Asked {
     /// `Delete channel?` (or the FX channel's question): yes deletes it.
     DeleteChannel(i32),
-    /// `Delete empty tracks?`, asked once the track's clips are gone: yes deletes the track too.
+    /// `Delete this track and its clips?`: yes deletes both.
     DeleteTrack { channel: i32, lane: usize },
-    /// What a playlist `Delete` left empty, asked after its step: yes deletes it into that step. By index: any change
-    /// of the channels or tracks drops the question ([`HoneydewApp::rekey`]).
-    Emptied(Emptied),
+    /// A playlist `Delete` of these clips would leave this empty, asked before any goes: the clips alone, the emptied
+    /// channels and tracks with them, or nothing. By index: any change of the channels or tracks drops the question
+    /// ([`HoneydewApp::rekey`]).
+    Emptied(Vec<ClipRef>, Emptied),
     /// `Replace sample...`'s `Replace the sample in N clips?` (issue #64): yes gives every clip playing `from` the file
     /// at `path` ([`replace_sample`]).
     ReplaceSample {
@@ -58,40 +59,31 @@ impl Asked {
         match self {
             Self::DeleteChannel(_) => DELETE_CHANNEL_TAG,
             Self::DeleteTrack { .. } => DELETE_TRACK_TAG,
-            Self::Emptied(_) => EMPTIED_TAG,
+            Self::Emptied(..) => EMPTIED_TAG,
             Self::ReplaceSample { .. } => REPLACE_TAG,
         }
     }
 }
 
-/// The question for `names`, the emptied channels, and `lanes` emptied tracks; the channel names listed when several,
-/// up to [`LISTED`].
-fn emptied_question(names: &[&str], lanes: usize) -> Vec<String> {
-    let channels = match names {
-        [] => String::new(),
-        [name] => format!("the channel \"{name}\""),
-        _ => format!("the {} empty channels", names.len()),
-    };
-    let tracks = match lanes {
-        1 => "1 empty lane".to_owned(),
-        n => format!("{n} empty lanes"),
-    };
-    let question = match (names.is_empty(), lanes) {
-        (false, 0) => format!("Delete {channels} too?"),
-        (true, 1) => "Remove the empty lane too?".to_owned(),
-        (true, _) => format!("Remove the {tracks} too?"),
-        (false, _) => format!("Delete {channels} and remove {tracks} too?"),
-    };
-    let mut lines = vec![question];
-    if names.len() > 1 {
-        let mut list: Vec<String> = (names.iter().take(LISTED))
-            .map(|n| format!("\"{n}\""))
-            .collect();
-        if names.len() > LISTED {
-            list.push(format!("and {} more", names.len() - LISTED));
-        }
-        lines.push(list.join(", "));
+/// The question for deleting `clips` clips, which leaves the channels `names` and `lanes` tracks empty; the channel
+/// names listed up to [`LISTED`].
+fn emptied_question(clips: usize, names: &[&str], lanes: usize) -> Vec<String> {
+    let mut lines = vec![match clips {
+        1 => "Delete the clip?".to_owned(),
+        n => format!("Delete the {n} clips?"),
+    }];
+    let mut listed: Vec<String> = (names.iter().take(LISTED))
+        .map(|n| format!("\"{n}\""))
+        .collect();
+    if names.len() > LISTED {
+        listed.push(format!("{} more", names.len() - LISTED));
     }
+    match lanes {
+        0 => {}
+        1 => listed.push("1 lane".into()),
+        n => listed.push(format!("{n} lanes")),
+    }
+    lines.push(format!("This leaves {} empty.", listed.join(", ")));
     lines
 }
 
@@ -311,18 +303,17 @@ impl HoneydewApp {
                 let question = delete_question(&self.song, channel);
                 self.ask(asked, DELETE_CHANNEL_TAG, question);
             }
-            // An empty track goes at once; one with clips loses them, and then the question is whether the emptied
-            // track goes too.
+            // An empty track goes at once; one with clips asks first (WL Studio).
             TrackOp::DeleteTrack => {
                 let asked = Asked::DeleteTrack {
                     channel: ch.id,
                     lane,
                 };
-                match ch.lanes.get_mut(lane).map(|l| std::mem::take(&mut l.clips)) {
-                    Some(clips) if clips.is_empty() => self.delete_track(channel, lane, tick),
-                    Some(_) => {
-                        self.song_edited(SongEdit::Final, tick);
-                        self.ask(asked, DELETE_TRACK_TAG, "Delete empty tracks?");
+                match ch.lanes.get(lane).map(|l| l.clips.is_empty()) {
+                    Some(true) => self.delete_track(channel, lane, tick),
+                    Some(false) => {
+                        let question = "Delete this track and its clips?";
+                        self.ask(asked, DELETE_TRACK_TAG, question);
                     }
                     None => {}
                 }
@@ -737,9 +728,10 @@ impl HoneydewApp {
         let Some(tag) = self.asked.as_ref().map(Asked::tag) else {
             return;
         };
-        let Some(yes) = self.nav.take_answer(tag) else {
+        let Some(answer) = self.nav.take_choice(tag) else {
             return;
         };
+        let yes = answer == Answer::Yes;
         let Some(asked) = self.asked.take() else {
             return;
         };
@@ -750,18 +742,22 @@ impl HoneydewApp {
                     self.delete_channel(channel, tick);
                 }
             }
-            // Only while the track is still empty: an undo under the question may have brought its clips back.
             Asked::DeleteTrack { channel, lane } => {
-                let empty = |c: usize| {
-                    let lane = self.song.channels[c].lanes.get(lane);
-                    lane.is_some_and(|l| l.clips.is_empty())
-                };
-                if let Some(channel) = index(channel).filter(|&c| yes && empty(c)) {
+                if let Some(channel) = index(channel).filter(|_| yes) {
                     self.delete_track(channel, lane, tick);
                 }
             }
-            Asked::Emptied(e) if yes => self.delete_emptied(&e, tick),
-            Asked::Emptied(_) => {}
+            Asked::Emptied(clips, e) if answer != Answer::No => {
+                delete_clips(&mut self.song, &clips);
+                self.main_screen.clips.set_selection(Vec::new());
+                let with = answer == Answer::Extra;
+                let shifts = with.then(|| self.delete_emptied(&e)).unwrap_or_default();
+                if !shifts.is_empty() {
+                    self.rekey(&shifts);
+                }
+                self.song_edited(SongEdit::Final, tick);
+            }
+            Asked::Emptied(..) => {}
             Asked::ReplaceSample { from, path, tempo } if yes => {
                 let (song, samples) = (&mut self.song, &mut self.audio.samples);
                 if replace_sample(song, &from, &path, &self.files, tempo, samples) {
@@ -807,32 +803,31 @@ impl HoneydewApp {
         }));
     }
 
-    /// After the frame's edit: what a playlist `Delete` left empty ([`crate::ui::clips::emptied`]) asks whether it goes
-    /// too, `Delete` / `Keep`. Until the answer, a live session waits to share the delete (`live_quiet`), so that a yes
-    /// makes one change with it, one step of the session's undo.
+    /// After the frame: a playlist `Delete` that would leave a channel or a track empty ([`crate::ui::clips::emptied`])
+    /// asks first: `With channel` (or `With lane`), `Clip only`, `Keep`. Nothing has gone yet, so `Keep` keeps it all.
+    /// Until the answer, a live session waits (`live_quiet`).
     pub(super) fn ask_emptied(&mut self) {
-        let Some(e) = self.main_screen.clips.emptied.take() else {
+        let Some((clips, e)) = self.main_screen.clips.emptied.take() else {
             return;
         };
         let names: Vec<&str> = (e.channels.iter())
             .filter_map(|&c| Some(self.song.channels.get(c)?.name.as_str()))
             .collect();
-        let lines = emptied_question(&names, e.lanes.len());
-        let yes = if names.is_empty() { "Remove" } else { "Delete" };
-        self.asked = Some(Asked::Emptied(e));
+        let lines = emptied_question(clips.len(), &names, e.lanes.len());
+        let with = if names.is_empty() { "With lane" } else { "With channel" };
+        let only = if clips.len() == 1 { "Clip only" } else { "Clips only" };
+        self.asked = Some(Asked::Emptied(clips, e));
         self.navigate(Nav::Open(Overlay::Message {
             tag: EMPTIED_TAG,
             lines,
-            confirm: Some((yes.into(), "Keep".into())),
-            extra: None,
+            confirm: Some((only.into(), "Keep".into())),
+            extra: Some(with.into()),
         }));
     }
 
-    /// The yes to [`Self::ask_emptied`]: deletes what is still empty (an undo under the question may have brought clips
-    /// back) into the delete's undo step ([`crate::history::History::amend`]), so that one undo brings back the clips
-    /// and their channels and tracks; the audio gets it as an edit's.
-    // ponytail: amends whatever step is last; a step pushed under the modal question (none can be today) would take it.
-    fn delete_emptied(&mut self, e: &Emptied, tick: u64) {
+    /// `With channel`: takes the emptied channels and tracks `e` out of the song, with the clips just deleted one undo
+    /// step. Returns how the tracks moved, for [`Self::rekey`].
+    fn delete_emptied(&mut self, e: &Emptied) -> Vec<LaneShift> {
         let before = self.song.clone();
         let empty = |l: &Lane| l.clips.is_empty();
         let song = &mut self.song;
@@ -853,15 +848,7 @@ impl HoneydewApp {
                 song.delete_channel(c);
             }
         }
-        if self.song == before {
-            return;
-        }
-        let shifts = lane_shifts(&before, &self.song);
-        self.rekey(&shifts);
-        self.count_time();
-        self.history.amend(&before, &self.song);
-        self.files.song_changed();
-        self.rebuild_as(tick, crate::audio_link::Handover::Edit);
+        lane_shifts(&before, &self.song)
     }
 
     /// The current channel, by index and id: a change of either, over a frame, is another current channel. `Insert

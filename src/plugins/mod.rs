@@ -12,6 +12,8 @@
 pub mod builtin;
 mod engine;
 pub(crate) use engine::{begin_callback, lock_stats};
+#[cfg(multi_core)]
+pub(crate) use engine::{share_wait, wait_window};
 mod host;
 #[cfg(plugin_host)]
 pub mod scan;

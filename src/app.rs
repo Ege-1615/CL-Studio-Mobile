@@ -476,7 +476,7 @@ impl HoneydewApp {
             storage,
             ..Self::default()
         };
-        app.audio.set_multi_core(app.settings.multi_core);
+        app.audio.set_multi_core(app.settings.many_cores());
         app.audio
             .set_truncated_notes(app.settings.play_truncated_notes);
         sample_cache::set_memory_limit(app.settings.sample_memory_limit);
@@ -615,9 +615,7 @@ impl HoneydewApp {
                 self.audio
                     .set_smooth_sound(&self.song, self.settings.smooth_sound);
             }
-            if self.settings.multi_core != self.settings_saved.multi_core {
-                self.audio.set_multi_core(self.settings.multi_core);
-            }
+            self.audio.set_multi_core(self.settings.many_cores());
             if self.settings.play_truncated_notes != self.settings_saved.play_truncated_notes {
                 self.audio
                     .set_truncated_notes(self.settings.play_truncated_notes);
@@ -1788,7 +1786,7 @@ impl HoneydewApp {
             || rack.and_then(|c| channels.get(c)).is_some_and(records)
             || calibrating;
         // Whoever plays or sings along hears it soon.
-        honeydew_audio::ahead::set_short(self.main_screen.armed || wanted);
+        honeydew_audio::ahead::set_short(self.main_screen.armed || monitors || calibrating);
         // A channel's own `INPUT` device, else `Audio input:`'s (the calibration's always). On Android a channel's pick
         // is its ports only, on the one input the setting picks.
         let chosen = Some(self.settings.audio_input.clone()).filter(|d| !d.is_empty());
@@ -2870,7 +2868,7 @@ impl HoneydewApp {
             Some(edit) => self.song_edited(edit, tick),
             None => {}
         }
-        // After its step: a playlist delete asks whether what it emptied goes too (`app/tracks.rs`).
+        // A playlist delete that would leave a channel or a track empty asks first (`app/tracks.rs`).
         self.ask_emptied();
         // `Replace sample...`'s closed picker asks before it replaces (`app/tracks.rs`).
         self.ask_replace();

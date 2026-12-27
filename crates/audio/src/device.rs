@@ -250,11 +250,11 @@ enum CallbackCommand<R> {
     Replace(Box<R>, Arc<MeterBank>),
 }
 
-/// The visual frames each meter keeps (and the transport, [`OutputSnapshot::heard_tick`]): 680 ms at 48 kHz, for the
+/// The visual frames each meter keeps (and the transport, [`OutputSnapshot::heard_tick`]): 1.36 s at 48 kHz, for the
 /// output's latency (a Bluetooth headset's 200 ms or more, #92) and a callback beside it. Callbacks shorter than a
-/// sub-block share one, as many as fit in it ([`CallbackState::render`]), so they keep 680 ms at 64, 128 or 256 frames
-/// too, and at least 340 ms at any size.
-const SLOTS: usize = 64;
+/// sub-block share one, as many as fit in it ([`CallbackState::render`]), so they keep 1.36 s at 64, 128 or 256 frames
+/// too, and at least 680 ms at any size.
+const SLOTS: usize = 128;
 
 /// The most latency the output clock takes, in the callback's visual frames (#145): the rest of the ring holds the
 /// callback being heard and the next few.
@@ -841,6 +841,8 @@ impl<R: AudioRenderer> AudioOutput<R> {
             ahead: false,
             rolling: false,
             halted: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            stepped: Instant::now(),
         };
         let output = Self {
             stream: None,
@@ -1159,6 +1161,9 @@ struct CallbackState<R: AudioRenderer> {
     /// not to be heard ([`crate::ahead::Queue::drop_queued`]).
     rolling: bool,
     halted: bool,
+    /// When the last step of rendering ahead began.
+    #[cfg(not(target_arch = "wasm32"))]
+    stepped: Instant,
 }
 
 /// A stream's callback with no device ([`AudioOutput::offline`]).
@@ -1213,6 +1218,8 @@ impl<R: AudioRenderer> CallbackState<R> {
         self.step = frames.min(SUB_BLOCK);
         let shared = (SUB_BLOCK / frames.max(1)).max(1);
         let most = LATENCY_SLOTS * shared * frames / frames.div_ceil(SUB_BLOCK).max(1);
+        // Half the ring for a device's own latency, all of it for the sound queued ahead, which is known.
+        let most = if self.ahead { most } else { most / 2 };
         let most = most as f64 * 1e9 / f64::from(sample_rate);
         let heard = |(now, latency): (i64, std::time::Duration)| {
             let latency = latency.as_nanos() as f64;
@@ -1448,7 +1455,7 @@ fn render_ahead<R: AudioRenderer>(
 ) -> bool {
     let queued = queue.queued();
     // Commands waiting are taken at once: a Stop drops what is queued.
-    let waiting = !state.receiver.is_empty() && queued < crate::ahead::FRAMES + SUB_BLOCK;
+    let waiting = !state.receiver.is_empty() && queued < crate::ahead::MOST + SUB_BLOCK;
     if queued >= queue.target(state.rolling) && !waiting {
         return false;
     }
@@ -1458,8 +1465,17 @@ fn render_ahead<R: AudioRenderer>(
         // The next block is heard sooner than the clock had it.
         state.clock = None;
     }
-    let ahead = queue.queued() as f64 * 1e9 / f64::from(sample_rate);
-    let latency = std::time::Duration::from_nanos(ahead as u64 + latency);
+    let ahead = std::time::Duration::from_secs_f64(queue.queued() as f64 / f64::from(sample_rate));
+    crate::ahead::set_patience(ahead);
+    // Filling a long queue goes at most three times as fast as it plays: a plugin that streams its samples from the
+    // disk keeps up.
+    let block = std::time::Duration::from_secs_f64(SUB_BLOCK as f64 / f64::from(sample_rate));
+    let rest = (block / 3).saturating_sub(state.stepped.elapsed());
+    if state.rolling && ahead > 8 * block && !rest.is_zero() {
+        std::thread::sleep(rest);
+    }
+    state.stepped = Instant::now();
+    let latency = ahead + std::time::Duration::from_nanos(latency);
     let now = clock().map(|now| (now, latency));
     state.callback(
         SUB_BLOCK,
@@ -2267,6 +2283,8 @@ mod tests {
             ahead: false,
             rolling: false,
             halted: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            stepped: Instant::now(),
         };
         assert!(
             sender

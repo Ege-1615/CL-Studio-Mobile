@@ -228,7 +228,7 @@ impl HoneydewApp {
             && !self.row_drag
             && !self.params_moved
             && !self.recording()
-            && !matches!(self.asked, Some(tracks::Asked::Emptied(_)))
+            && !matches!(self.asked, Some(tracks::Asked::Emptied(..)))
     }
 
     /// The end of a frame: the remote changes waiting, then a report if the shared song changed, once quiet.

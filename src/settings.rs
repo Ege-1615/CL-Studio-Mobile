@@ -479,6 +479,12 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// The racks share the processor's cores: `Multi core processing`, and always with `Smooth sound`, which one core
+    /// alone cannot keep up for a heavy project.
+    pub fn many_cores(&self) -> bool {
+        self.multi_core || self.smooth_sound
+    }
+
     /// The settings stored in `storage`. Anything missing or unreadable is the default, field by field, and so is an
     /// out-of-range value: an unknown theme is Classic Gray, an unknown scale 100 %.
     pub fn load(storage: &dyn eframe::Storage) -> Self {

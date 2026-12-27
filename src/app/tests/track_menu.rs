@@ -101,10 +101,10 @@ impl Rig {
 
     /// Answers the open message: `Yes` (row `lines`) or `No` (the row after).
     fn answer(&mut self, yes: bool) {
-        let Some(Overlay::Message { lines, .. }) = self.overlays().last().cloned() else {
+        let Some(Overlay::Message { lines, extra, .. }) = self.overlays().last().cloned() else {
             panic!("no message: {:?}", self.overlays());
         };
-        let row = lines.len() + usize::from(!yes);
+        let row = lines.len() + usize::from(extra.is_some()) + usize::from(!yes);
         self.frame(vec![]);
         self.click_id(Id::new("message").with((0_usize, row)));
         self.frame(vec![]);
@@ -403,7 +403,7 @@ fn deleting_a_send_names_its_users_and_routes_them_to_the_master() {
 }
 
 #[test]
-fn delete_track_deletes_an_empty_track_and_asks_after_emptying_one() {
+fn delete_track_deletes_an_empty_track_and_asks_before_one_with_clips() {
     let mut rig = Rig::with_drums_and_synth();
     rig.track_menu(2, ADD_TRACK);
     rig.track_menu(2, ADD_TRACK);
@@ -413,27 +413,22 @@ fn delete_track_deletes_an_empty_track_and_asks_after_emptying_one() {
     rig.track_menu(4, DELETE_TRACK);
     assert_eq!(lanes(&rig, 2).len(), 2);
     assert_eq!(rig.overlays(), []);
-    // One with clips loses them, then the question is whether the emptied track goes too: no keeps it.
+    // One with clips asks first: no keeps it all.
     rig.track_menu(3, DELETE_TRACK);
-    assert!(rig.app.song.channels[2].lanes[1].clips.is_empty());
-    assert_eq!(rig.message(), ["Delete empty tracks?"]);
+    assert_eq!(rig.message(), ["Delete this track and its clips?"]);
+    assert_eq!(rig.app.song.channels[2].lanes[1].clips.len(), 1);
     rig.answer(false);
-    assert_eq!(lanes(&rig, 2).len(), 2);
-    rig.frame(undo());
     assert_eq!(rig.app.song.channels[2].lanes[1].clips.len(), 1);
     rig.track_menu(3, DELETE_TRACK);
     rig.answer(true);
     assert_eq!(lanes(&rig, 2), [LaneKind::Notes]);
-    // Two steps: the track, then its clips.
-    rig.frame(undo());
-    assert_eq!(lanes(&rig, 2).len(), 2);
-    assert!(rig.app.song.channels[2].lanes[1].clips.is_empty());
+    // One step brings back both.
     rig.frame(undo());
     assert_eq!(rig.app.song.channels[2].lanes[1].clips.len(), 1);
 }
 
 #[test]
-fn a_playlist_delete_asks_to_delete_what_it_emptied_in_its_own_undo_step() {
+fn a_playlist_delete_that_empties_a_channel_asks_before_anything_goes() {
     // Drums and MiniSynth one clip each, Instrument one on each of three tracks.
     let mut rig = Rig::with_drums_and_synth();
     rig.app.add_bare_channel(ChannelKind::Instrument, 0);
@@ -449,7 +444,6 @@ fn a_playlist_delete_asks_to_delete_what_it_emptied_in_its_own_undo_step() {
     let (drums, synth) = (clip(1, 0), clip(2, 0));
     let (first, second, third) = (clip(3, 0), clip(3, 1), clip(3, 2));
     rig.app.song_edited(SongEdit::Final, 0);
-    let all = ["MASTER", "Drums", "MiniSynth", "Instrument"];
     let delete = |rig: &mut Rig, group: Vec<ClipRef>| {
         rig.app.main_screen.clips.group = group;
         rig.frame(key_tap(egui::Key::Delete, egui::Modifiers::NONE));
@@ -459,35 +453,45 @@ fn a_playlist_delete_asks_to_delete_what_it_emptied_in_its_own_undo_step() {
         let lanes = rig.app.song.channels.iter().flat_map(|c| &c.lanes);
         lanes.map(|l| l.clips.len()).collect()
     };
-    // One selection over two channels empties both: one question names them, and its yes is in the delete's step.
+    let extra = |rig: &mut Rig| {
+        rig.app.navigate(Nav::Extra("delete emptied"));
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+    };
+    // Before anything goes: `Keep` keeps the clips, the channels and the undo steps as they were.
+    delete(&mut rig, vec![drums]);
+    assert_eq!(
+        rig.message(),
+        ["Delete the clip?", "This leaves \"Drums\" empty."]
+    );
+    let before = (names(&rig), clips(&rig));
+    rig.answer(false);
+    assert_eq!((names(&rig), clips(&rig)), before);
+    // One selection over two channels: one question names them, and its answers are one undo step each.
     delete(&mut rig, vec![drums, synth]);
     assert_eq!(
         rig.message(),
         [
-            "Delete the 2 empty channels too?",
-            "\"Drums\", \"MiniSynth\""
+            "Delete the 2 clips?",
+            "This leaves \"Drums\", \"MiniSynth\" empty."
         ]
     );
-    rig.answer(true);
+    extra(&mut rig);
     assert_eq!(names(&rig), ["MASTER", "Instrument"]);
     rig.frame(undo());
-    assert_eq!(
-        (names(&rig), clips(&rig)),
-        (all.map(String::from).to_vec(), vec![0, 1, 1, 1, 1, 1])
-    );
-    // A channel and two tracks of another (never the track a clip is left on): Keep keeps the delete alone.
+    assert_eq!((names(&rig), clips(&rig)), before);
+    delete(&mut rig, vec![drums, synth]);
+    rig.answer(true);
+    assert_eq!(names(&rig).len(), 4, "the clips only");
+    assert_eq!(clips(&rig).iter().sum::<usize>(), 3 + before.1[0]);
+    rig.frame(undo());
+    assert_eq!((names(&rig), clips(&rig)), before);
     delete(&mut rig, vec![drums, second, third]);
     assert_eq!(
         rig.message(),
-        ["Delete the channel \"Drums\" and remove 2 empty lanes too?"]
+        ["Delete the 3 clips?", "This leaves \"Drums\", 2 lanes empty."]
     );
     rig.answer(false);
-    assert_eq!(
-        (names(&rig).len(), clips(&rig)),
-        (4, vec![0, 0, 1, 1, 0, 0])
-    );
-    rig.frame(undo());
-    assert_eq!(clips(&rig), [0, 1, 1, 1, 1, 1]);
     // Live, the delete waits for the answer: delete and yes are one change, one step of the session's undo.
     struct Session;
     impl Drop for Session {
@@ -500,9 +504,12 @@ fn a_playlist_delete_asks_to_delete_what_it_emptied_in_its_own_undo_step() {
     rig.frame(vec![]);
     let reported = crate::app::live::changes();
     delete(&mut rig, vec![second, third]);
-    assert_eq!(rig.message(), ["Remove the 2 empty lanes too?"]);
+    assert_eq!(
+        rig.message(),
+        ["Delete the 2 clips?", "This leaves 2 lanes empty."]
+    );
     assert_eq!(crate::app::live::changes(), reported);
-    rig.answer(true);
+    extra(&mut rig);
     assert_eq!(lanes(&rig, 3), [LaneKind::Notes]);
     assert_eq!(rig.app.song.channels[3].lanes[0].clips[0].id, first.id);
     assert_eq!(crate::app::live::changes(), reported + 1);
@@ -827,9 +834,9 @@ fn undoing_a_track_delete_puts_the_roll_and_preview_back_on_their_track() {
     // Regression: after two undos the roll and Preview edited lane 1's clip 1 instead of lane 2's.
     let mut rig = three_channels();
     let synth = &mut rig.app.song.channels[2];
-    for _ in 0..2 {
+    for tick in 0..2 {
         let lane = synth.add_lane(LaneKind::Notes);
-        synth.lanes[lane].add_clip(0, 4.0).events = vec![note(0)];
+        synth.lanes[lane].add_clip(0, 4.0).events = vec![note(tick)];
     }
     rig.app.song_edited(SongEdit::Final, 0);
     let key = ClipKey {
@@ -845,13 +852,10 @@ fn undoing_a_track_delete_puts_the_roll_and_preview_back_on_their_track() {
         let roll = &rig.app.slots.piano_roll.rolls[&2];
         (roll.lane, roll.clip_id, rig.app.preview.map(|k| k.lane))
     };
-    // Its clips go, then the track.
     rig.app.track_op(2, 1, TrackOp::DeleteTrack, 0);
     rig.answer(true);
     assert_eq!(lanes(&rig, 2).len(), 2);
     assert_eq!(on(&rig), (1, Some(1), Some(1)));
-    rig.frame(undo());
-    assert_eq!(on(&rig), (2, Some(1), Some(2)));
     rig.frame(undo());
     assert_eq!(on(&rig), (2, Some(1), Some(2)));
     assert_eq!(rig.app.preview, Some(key));
@@ -973,27 +977,12 @@ fn an_undo_that_moves_channels_or_tracks_drops_the_open_question() {
     rig.app.song.channels[2].lanes[1].add_clip(0, 4.0);
     rig.app.song_edited(SongEdit::Final, 0);
     rig.track_menu(3, DELETE_TRACK);
-    assert_eq!(rig.message(), ["Delete empty tracks?"]);
-    for _ in 0..3 {
+    assert_eq!(rig.message(), ["Delete this track and its clips?"]);
+    for _ in 0..2 {
         rig.undo_under_modal();
     }
     assert_eq!(lanes(&rig, 2), [LaneKind::Notes]);
     assert_eq!(rig.overlays(), []);
-}
-
-#[test]
-fn a_track_that_has_clips_again_when_the_question_is_answered_stays() {
-    // Regression: Ctrl+Z under the open question brought the clips back, and Yes deleted them with the track.
-    let mut rig = Rig::with_drums_and_synth();
-    rig.track_menu(2, ADD_TRACK);
-    rig.app.song.channels[2].lanes[1].add_clip(0, 4.0);
-    rig.app.song_edited(SongEdit::Final, 0);
-    rig.track_menu(3, DELETE_TRACK);
-    assert_eq!(rig.message(), ["Delete empty tracks?"]);
-    rig.undo_under_modal();
-    assert_eq!(rig.app.song.channels[2].lanes[1].clips.len(), 1);
-    rig.answer(true);
-    assert_eq!(rig.app.song.channels[2].lanes[1].clips.len(), 1);
 }
 
 // ---- Load Drumset / Save Drumset ----
@@ -1593,6 +1582,8 @@ fn a_marquee_group_follows_its_clips_through_undos_made_while_the_playlist_is_aw
     rig.release(on);
     rig.frame(vec![]);
     rig.click_id(Id::new(("clip_button", 2_usize)));
+    rig.frame(vec![]);
+    rig.answer(true);
     let clips = |c: usize| rig.app.song.channels[c].lanes[0].clips.len();
     assert_eq!((clips(1), clips(2)), (2, 0));
 }

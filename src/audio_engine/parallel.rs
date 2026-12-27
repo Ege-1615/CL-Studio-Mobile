@@ -23,6 +23,14 @@ pub(super) fn prepare() -> bool {
             .thread_name(|index| format!("honeydew-rack-{index}"));
         #[cfg(target_os = "android")]
         let builder = builder.start_handler(|_| raise_priority());
+        #[cfg(windows)]
+        let builder = builder.start_handler(|_| {
+            use windows_sys::Win32::System::Threading::{
+                GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST,
+            };
+            // SAFETY: sets this worker's own scheduling only.
+            unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+        });
         builder.build().ok()
     })
     .is_some()

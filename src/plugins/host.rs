@@ -810,6 +810,8 @@ fn idle_plugins(closed: &[usize]) -> Vec<PluginMove> {
             if (hosted.window.as_ref()).is_some_and(|w| closed.iter().any(|&c| w.is(c))) {
                 close_editor_of(hosted);
             }
+            let open = hosted.window.is_some() || hosted.embedded.is_some();
+            hosted.params.set_awake(open);
             let Ok(mut p) = hosted.plugin.try_lock() else {
                 continue;
             };
@@ -1188,14 +1190,9 @@ pub fn instrument(
     // Issue #33: a plugin plays the sustain pedal itself, but the built-in ones, which have none of their own (they
     // ignore CC #64): the engine holds their note-offs, as for its own instruments.
     let pedal = (module.file.plugin.as_deref()).is_none_or(|p| builtin::of(p).is_none());
-    Some(Box::new(PluginInstrument::new(
-        plugin,
-        params,
-        rate,
-        bar_beats as u16,
-        max_block,
-        pedal,
-    )))
+    let instrument =
+        PluginInstrument::new(plugin, params, rate, bar_beats as u16, max_block, pedal);
+    Some(Box::new(instrument.resting(!is_rendering())))
 }
 
 /// The engine effect for plugin module `module` on `channel`; `None` when its plugin is not running.
@@ -1207,12 +1204,8 @@ pub fn effect(
 ) -> Option<Box<dyn honeydew_audio::ExternalEffect>> {
     let rate = rate as u32;
     let (plugin, params) = engine_instance(channel, module, rate)?;
-    Some(Box::new(PluginEffect::new(
-        plugin,
-        params,
-        rate,
-        bar_beats as u16,
-    )))
+    let effect = PluginEffect::new(plugin, params, rate, bar_beats as u16);
+    Some(Box::new(effect.resting(!is_rendering())))
 }
 
 #[cfg(test)]

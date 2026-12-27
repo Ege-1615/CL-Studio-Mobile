@@ -351,8 +351,9 @@ pub struct Clips {
     /// Whether the playlist's scroller has the touch and it left its calm zone (on either axis, 0.5 U each); `None`
     /// when the scroller has no such touch. A touch on empty lane space decides by it. The host sets it each frame.
     pub(crate) left_calm: Option<bool>,
-    /// What the last `Delete` left empty, for the app to ask about after the frame ([`emptied`]).
-    pub(crate) emptied: Option<Emptied>,
+    /// A `Delete` that would leave a channel or a track empty, for the app to ask about after the frame ([`emptied`]):
+    /// its clips are still there (WL Studio: the question comes before anything goes, so that `Keep` keeps them).
+    pub(crate) emptied: Option<(Vec<ClipRef>, Emptied)>,
     /// Issue #64: the clips `Replace sample...` asks about, while it asks (the app keeps it). Each
     /// shows over the question's dim, outlined in `text` ([`message::lift_layer`]); the other clips stay dimmed.
     pub(crate) marked: Vec<ClipRef>,
@@ -394,6 +395,15 @@ pub(crate) fn emptied(song: &Song, targets: &[ClipRef]) -> Option<Emptied> {
         e.lanes.extend(lanes.into_iter().map(|l| (c, l)));
     }
     (!e.channels.is_empty() || !e.lanes.is_empty()).then_some(e)
+}
+
+/// Deletes the clips `targets` from `song`.
+pub(crate) fn delete_clips(song: &mut Song, targets: &[ClipRef]) {
+    for r in targets {
+        if let Some(lane) = lane_mut(song, r.channel, r.lane) {
+            delete_clip(lane, r.id);
+        }
+    }
 }
 
 /// What a touch-down landed on: a clip (by its body or a handle of the selected one), a track's empty space, or the
@@ -1156,10 +1166,10 @@ impl Clips {
             EditKey::Close => self.deselect(),
             EditKey::Copy | EditKey::SelectAll => {}
             EditKey::Cut | EditKey::Delete if !targets.is_empty() => {
-                self.delete(app, &targets);
-                // A cut's clips are to paste: the question would drop them from the clipboard with their tracks.
-                if k == EditKey::Cut {
-                    self.emptied = None;
+                // A cut's clips are to paste: no question.
+                match k {
+                    EditKey::Cut => self.delete_now(app, &targets),
+                    _ => self.delete(app, &targets),
                 }
             }
             EditKey::Cut | EditKey::Delete => {}
@@ -1657,15 +1667,20 @@ impl Clips {
         true
     }
 
-    /// Deletes the clips `targets` and deselects, one final edit, noting what that left empty ([`emptied`]).
+    /// Deletes the clips `targets` and deselects, one final edit; those whose going would leave a channel or a track
+    /// empty wait for the app's question instead ([`Self::emptied`]).
     fn delete(&mut self, app: &mut AppCtx, targets: &[ClipRef]) {
-        for r in targets {
-            if let Some(lane) = lane_mut(app.song, r.channel, r.lane) {
-                delete_clip(lane, r.id);
-            }
+        let mut after = app.song.clone();
+        delete_clips(&mut after, targets);
+        self.emptied = emptied(&after, targets).map(|e| (targets.to_vec(), e));
+        if self.emptied.is_none() {
+            self.delete_now(app, targets);
         }
+    }
+
+    fn delete_now(&mut self, app: &mut AppCtx, targets: &[ClipRef]) {
+        delete_clips(app.song, targets);
         self.deselect();
-        self.emptied = emptied(app.song, targets);
         app.song_edited(true);
     }
 
