@@ -461,3 +461,67 @@ fn tempo_and_pitch_automation_clips_import() {
     let pitch = values(1, crate::song::AutomationTarget::PITCH_BEND);
     assert!((pitch[0].1 - 0.25).abs() < 1e-4 && (pitch[1].1 - 0.75).abs() < 1e-4);
 }
+
+/// A tempo clip's points run between its Min and Max, kept in its channel's levels: FL's own span 60 to 180 BPM. Cut on
+/// its left, it starts at the tempo its line has there.
+#[test]
+fn a_tempo_clip_keeps_its_min_and_max() {
+    let at = |bpm: f64| ((bpm - 10.0) / 512.0 * 12800.0) as i32;
+    let import_with = |window: (f32, f32)| {
+        let mut data = vec![0u8; 17];
+        data.extend(3u32.to_le_bytes());
+        for (delta, value) in [(0.0f64, 0.0f64), (2.0, 1.0), (2.0, 0.5)] {
+            data.extend(delta.to_le_bytes());
+            data.extend(value.to_le_bytes());
+            data.extend([0; 8]);
+        }
+        let mut levels = vec![0u8; 24];
+        levels[..4].copy_from_slice(&at(60.0).to_le_bytes());
+        levels[4..8].copy_from_slice(&at(180.0).to_le_bytes());
+        let mut link = vec![0u8; 20];
+        link[2..4].copy_from_slice(&1u16.to_le_bytes());
+        link[8..12].copy_from_slice(&0x4000_0005u32.to_le_bytes());
+        let mut clip = old_item(0, 0, 384, window);
+        clip[6..8].copy_from_slice(&1u16.to_le_bytes());
+        let events = vec![
+            ev(id::VERSION, Value::var(b"20.8.4.2576\0".to_vec())),
+            ev(id::TEMPO, Value::U32(140_000)),
+            ev(id::CH_NEW, Value::U16(0)),
+            ev(id::CH_TYPE, Value::U8(0)),
+            ev(id::CH_NEW, Value::U16(1)),
+            ev(id::CH_TYPE, Value::U8(5)),
+            ev(id::CH_LEVELS, Value::var(levels)),
+            ev(id::AUTO_DATA, Value::var(data)),
+            ev(id::AUTO_LINK, Value::var(link)),
+            ev(id::PLAYLIST, Value::var(clip)),
+        ];
+        let song = import(&flp(96, events), factory()).unwrap().song;
+        let lane = (song.channels[0].lanes.iter())
+            .find(|l| l.target == Some(crate::song::TEMPO_TARGET))
+            .expect("the tempo lane");
+        crate::song::points::points(&lane.clips[0], crate::song::points::PointKey::Automation)
+            .iter()
+            .map(|p| {
+                (
+                    p.tick,
+                    crate::song::automated_tempo(f32::from(p.value) / 65535.0),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let near = |got: Vec<(u32, f64)>, want: &[(u32, f64)]| {
+        assert_eq!(got.len(), want.len(), "{got:?}");
+        for (g, w) in got.iter().zip(want) {
+            assert!(g.0 == w.0 && (g.1 - w.1).abs() < 0.1, "{got:?}");
+        }
+    };
+    near(
+        import_with((-1.0, -1.0)),
+        &[(0, 60.0), (256, 180.0), (512, 120.0)],
+    );
+    // From its second beat on: a beat in, the line is at 120.
+    near(
+        import_with((1.0, 4.0)),
+        &[(0, 120.0), (128, 180.0), (384, 120.0)],
+    );
+}

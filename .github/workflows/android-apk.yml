@@ -1,5 +1,6 @@
 # Builds the Windows app (which hosts VST3 and VST2 plugins) and an installable, debug-signed APK (64-bit and 32-bit ARM) and keeps it as the run's artifact. It needs no
-# secrets: it runs on each push to `android-build`, or from the repository's Actions tab. The APK carries no sounds; the app offers to download them.
+# secrets, and publishes both as a release, which the app finds by itself (its UPDATES tab). Its version is
+# 0.6.<run number>, so that each build is newer than the one before. It runs on each push to `android-build`, or from the repository's Actions tab. The APK carries no sounds; the app offers to download them.
 name: WL Studio
 on:
   workflow_dispatch:
@@ -13,6 +14,22 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      # The version: 0.6.<run number>, in the manifest and its lock file.
+      - name: Version
+        shell: bash
+        run: |
+          python - "0.6.${{ github.run_number }}" <<'PY'
+          import re, sys
+          new = f'version = "{sys.argv[1]}"'
+          for path, pattern in (
+              ("Cargo.toml", r'(?m)\A((?:.*\n)*?)version = "[^"]+"'),
+              ("Cargo.lock", r'(name = "honeydew"\n)version = "[^"]+"'),
+          ):
+              text = open(path, encoding="utf-8", newline="").read().replace("\r\n", "\n")
+              text, found = re.subn(pattern, lambda m: m[1] + new, text, count=1)
+              assert found == 1, path
+              open(path, "w", encoding="utf-8", newline="").write(text)
+          PY
       - uses: dtolnay/rust-toolchain@1.91.0
         with:
           targets: aarch64-linux-android, armv7-linux-androideabi
@@ -51,6 +68,22 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      # The version: 0.6.<run number>, in the manifest and its lock file.
+      - name: Version
+        shell: bash
+        run: |
+          python - "0.6.${{ github.run_number }}" <<'PY'
+          import re, sys
+          new = f'version = "{sys.argv[1]}"'
+          for path, pattern in (
+              ("Cargo.toml", r'(?m)\A((?:.*\n)*?)version = "[^"]+"'),
+              ("Cargo.lock", r'(name = "honeydew"\n)version = "[^"]+"'),
+          ):
+              text = open(path, encoding="utf-8", newline="").read().replace("\r\n", "\n")
+              text, found = re.subn(pattern, lambda m: m[1] + new, text, count=1)
+              assert found == 1, path
+              open(path, "w", encoding="utf-8", newline="").write(text)
+          PY
       - uses: dtolnay/rust-toolchain@1.91.0
       - uses: Swatinem/rust-cache@v2
         with:
@@ -67,3 +100,26 @@ jobs:
           name: windows
           path: WL Studio
           if-no-files-found: error
+
+  # The release the app's UPDATES tab offers: named as `src/update.rs` looks for them.
+  release:
+    needs: [apk, windows]
+    if: github.ref == 'refs/heads/android-build'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: built
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="0.6.${{ github.run_number }}"
+          mkdir out
+          cp built/android-apk/*.apk "out/honeydew-android-$version-arm-base.apk"
+          (cd built && mv windows "WL Studio" && zip -qr "../out/honeydew-v$version-windows-x86_64-no-sounds.zip" "WL Studio")
+          git log -1 --format=%b > notes.md
+          gh release create "v$version" out/* --target "$GITHUB_SHA" --title "WL Studio $version" --notes-file notes.md --latest

@@ -69,9 +69,52 @@ const HIGH: Band = Band {
 /// onsets on the first channel (detector D). Sensitivity 0 (`M`) takes the file's cue markers. Either way, a
 /// loop without any is one whole-file slice; an empty sample has none. App thread: it allocates.
 pub fn detect(sample: &SampleData, sensitivity: f32) -> Vec<usize> {
+    match sensitivity > 0.0 {
+        true => Analysis::new(sample).slices(sample, sensitivity),
+        false => Analysis::default().slices(sample, sensitivity),
+    }
+}
+
+/// What [`detect`] measures of a loop before the Sensitivity comes in: nearly all of its work, seconds for a whole song
+/// on a phone. Kept per loop (WL Studio), a turn of the Sensitivity knob only compares it with new thresholds.
+#[derive(Default)]
+pub struct Analysis {
+    /// The peak over all channels, 0 for a silent sample.
+    peak: f32,
+    /// Detector D per analysis frame.
+    d: Vec<f64>,
+}
+
+impl Analysis {
+    pub fn new(sample: &SampleData) -> Self {
+        // 1. The first channel, normalised to peak 1 over all channels.
+        let channels = (sample.left.iter()).chain(sample.right.iter().flat_map(|r| r.iter()));
+        let peak = channels.fold(0.0_f32, |peak, s| peak.max(s.abs()));
+        if peak == 0.0 {
+            return Self::default();
+        }
+        // 2. Three high-passes, a frame at a time: a copy of the loop in `f64` would be four times its size.
+        let mut passes = [HighPass::default(); 3];
+        let y = (sample.left.iter()).map(|&s| {
+            let x = f64::from(s) / f64::from(peak);
+            passes.iter_mut().fold(x, |x, pass| pass.next(x))
+        });
+        Self {
+            peak,
+            d: detection(sample.frames(), y),
+        }
+    }
+
+    /// [`detect`] of the `sample` this was made of.
+    pub fn slices(&self, sample: &SampleData, sensitivity: f32) -> Vec<usize> {
+        starts(sample, sensitivity, self)
+    }
+}
+
+fn starts(sample: &SampleData, sensitivity: f32, analysis: &Analysis) -> Vec<usize> {
     let frames = sample.frames();
     let mut starts = if sensitivity > 0.0 {
-        onsets(sample, f64::from(sensitivity))
+        onsets(sample, f64::from(sensitivity), analysis)
     } else {
         let mut cues: Vec<usize> = sample.meta.cues.iter().map(|&cue| cue as usize).collect();
         cues.retain(|&cue| cue < frames);
@@ -87,27 +130,13 @@ pub fn detect(sample: &SampleData, sensitivity: f32) -> Vec<usize> {
     starts
 }
 
-fn onsets(sample: &SampleData, sensitivity: f64) -> Vec<usize> {
-    // 1. A copy of the first channel, normalised to peak 1 over all channels.
-    let channels = sample
-        .left
-        .iter()
-        .chain(sample.right.iter().flat_map(|r| r.iter()));
-    let peak = channels.fold(0.0_f32, |peak, s| peak.max(s.abs()));
-    if peak == 0.0 {
-        return Vec::new();
-    }
-    // The normalised first channel, read in place; the high-passes work on a copy.
-    let x = |k: usize| f64::from(sample.left[k]) / f64::from(peak);
-    let mut y: Vec<f64> = (0..sample.frames()).map(x).collect();
-    // 2. Three high-passes.
-    for _ in 0..3 {
-        high_pass(&mut y);
-    }
-    let d = detection(&y);
+fn onsets(sample: &SampleData, sensitivity: f64, Analysis { peak, d }: &Analysis) -> Vec<usize> {
+    let frames = sample.frames();
+    // The normalised first channel, read in place.
+    let x = |k: usize| f64::from(sample.left[k]) / f64::from(*peak);
     // 7–8. Onsets, their starts, and the next search after each.
     let rms = |frame: usize| {
-        let window = frame * HOP..(frame * HOP + WINDOW).min(y.len());
+        let window = frame * HOP..(frame * HOP + WINDOW).min(frames);
         (window.map(|k| x(k) * x(k)).sum::<f64>() / WINDOW as f64).sqrt()
     };
     let mut starts: Vec<usize> = Vec::new();
@@ -126,7 +155,7 @@ fn onsets(sample: &SampleData, sensitivity: f64) -> Vec<usize> {
         // Starts only grow: the search resumes at least 2703 frames on, and a start moves back at most 28 hops plus
         // 882 frames. "minimum slice 60 ms" holds for the last slice too, so no slice starts in the
         // last 60 ms (a loop cut mid-sound splatters into the zero-padded tail frames).
-        if y.len() - pos >= MIN_SLICE {
+        if frames.saturating_sub(pos) >= MIN_SLICE {
             starts.push(pos);
         }
         i = ((pos + MIN_SLICE + WINDOW / 2 + HOP / 2) / HOP).max(i + 1);
@@ -135,29 +164,44 @@ fn onsets(sample: &SampleData, sensitivity: f64) -> Vec<usize> {
 }
 
 /// One high-pass from zero state: u = v + a(x − p); p += u; v = b·u; y = x − p.
-fn high_pass(x: &mut [f64]) {
-    let (mut p, mut v) = (0.0, 0.0);
-    for s in x {
-        let u = v + HIGH_PASS_A * (*s - p);
-        p += u;
-        v = HIGH_PASS_B * u;
-        *s -= p;
+#[derive(Clone, Copy, Default)]
+struct HighPass {
+    p: f64,
+    v: f64,
+}
+
+impl HighPass {
+    fn next(&mut self, x: f64) -> f64 {
+        let u = self.v + HIGH_PASS_A * (x - self.p);
+        self.p += u;
+        self.v = HIGH_PASS_B * u;
+        x - self.p
     }
 }
 
 /// D per analysis frame (detector steps 3–6): frames of 128 at hop 16, zero-padded, n = floor((N + 143)/16).
-fn detection(y: &[f64]) -> Vec<f64> {
-    let n = (y.len() + WINDOW).div_ceil(HOP);
+/// `y` is the `len` high-passed samples in order.
+fn detection(len: usize, mut y: impl Iterator<Item = f64>) -> Vec<f64> {
+    let n = (len + WINDOW).div_ceil(HOP);
+    // The samples of the frame at hand, 0 past the end.
+    let mut held = [0.0; WINDOW];
+    for s in &mut held {
+        *s = y.next().unwrap_or(0.0);
+    }
     let window: Vec<f64> = (0..WINDOW)
         .map(|k| 0.53836 - 0.46164 * (TAU * k as f64 / WINDOW as f64).cos())
         .collect();
     let gain: f64 = window.iter().sum();
     let (mut low, mut high) = (Vec::with_capacity(n), Vec::with_capacity(n));
     let (mut re, mut im) = ([0.0; WINDOW], [0.0; WINDOW]);
-    for i in 0..n {
+    for _ in 0..n {
         for (k, (re, im)) in re.iter_mut().zip(&mut im).enumerate() {
-            *re = y.get(i * HOP + k).map_or(0.0, |s| s * window[k]);
+            *re = held[k] * window[k];
             *im = 0.0;
+        }
+        held.copy_within(HOP.., 0);
+        for s in &mut held[WINDOW - HOP..] {
+            *s = y.next().unwrap_or(0.0);
         }
         fft(&mut re, &mut im);
         let mean = |bins: Range<usize>| {
@@ -334,13 +378,10 @@ pub fn tempo(sample: &SampleData) -> Option<f64> {
     if peak == 0.0 || bins < 2 {
         return None;
     }
-    let mut y: Vec<f64> = (sample.left[..frames].iter())
-        .map(|&s| f64::from(s / peak))
-        .collect();
-    for _ in 0..3 {
-        high_pass(&mut y);
-    }
-    let d = detection(&y);
+    let mut passes = [HighPass::default(); 3];
+    let y = (sample.left[..frames].iter())
+        .map(|&s| (passes.iter_mut()).fold(f64::from(s / peak), |x, pass| pass.next(x)));
+    let d = detection(frames, y);
     let mut env: Vec<f64> = (d.chunks(TEMPO_BIN).take(bins))
         .map(|c| {
             c.iter()
@@ -646,6 +687,44 @@ fn lerp(x: &[f32], pos: f64) -> f32 {
 mod tests {
     use super::*;
 
+    /// No Sensitivity on any loop may panic, and a kept analysis slices as a new one: starts ascend inside the loop.
+    #[test]
+    fn every_sensitivity_slices_every_loop() {
+        let mut seed = 7u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as f32 / 32_768.0 - 1.0
+        };
+        for len in [0, 1, 15, 16, 127, 128, 2_645, 2_646, 2_647, 30_000] {
+            for shape in 0..5 {
+                let left: Vec<f32> = (0..len)
+                    .map(|i| match shape {
+                        0 => noise(),
+                        1 => noise() * f32::from(i % 5_000 < 300),
+                        // Loud only at the very end.
+                        2 => f32::from(i + 3 >= len),
+                        3 => 1e-30 * noise(),
+                        _ => noise() * f32::from(i > len / 2),
+                    })
+                    .collect();
+                let sample = SampleData {
+                    left: left.into(),
+                    sample_rate: 44_100,
+                    ..SampleData::default()
+                };
+                let analysis = Analysis::new(&sample);
+                for step in 0..=20 {
+                    let sensitivity = step as f32 / 20.0;
+                    let slices = analysis.slices(&sample, sensitivity);
+                    assert_eq!(slices, detect(&sample, sensitivity));
+                    assert!(slices.windows(2).all(|w| w[0] < w[1]));
+                    assert!(slices.iter().all(|&s| s < len) && slices.len() <= MAX_SLICES);
+                    assert_eq!(slices.is_empty(), len == 0);
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_slide_moves_the_sounding_slice() {
         let sample = Arc::new(SampleData {
@@ -711,7 +790,8 @@ mod tests {
             .map(|t| (TAU * hz * t as f64 / 44_100.0).sin())
             .collect();
         for _ in 0..3 {
-            high_pass(&mut x);
+            let mut pass = HighPass::default();
+            x.iter_mut().for_each(|s| *s = pass.next(*s));
         }
         x[n - 44_100..]
             .iter()
@@ -733,7 +813,11 @@ mod tests {
     fn frames_cover_the_loop_and_its_window_tail() {
         // n = floor((N + 143)/16).
         for (len, frames) in [(0, 8), (1, 9), (16, 9), (17, 10), (1000, 71)] {
-            assert_eq!(detection(&vec![0.0; len]).len(), frames, "{len}");
+            assert_eq!(
+                detection(len, std::iter::repeat_n(0.0, len)).len(),
+                frames,
+                "{len}"
+            );
         }
     }
 

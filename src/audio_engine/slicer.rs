@@ -50,6 +50,28 @@ type Sliced = (Weak<SampleData>, u32, Arc<[usize]>);
 // ponytail: linear scan; key it by hash if songs ever hold many Slicers.
 static SLICES: Mutex<Vec<Sliced>> = Mutex::new(Vec::new());
 
+/// Each loop's analysis ([`slicer::Analysis`]), kept while the loop is (WL Studio). Without it each step of a Sensitivity
+/// drag measured the whole loop again on the app thread, seconds for a long one on a phone, until Android closed the app
+/// for not responding.
+static ANALYSES: Mutex<Vec<(Weak<SampleData>, Arc<slicer::Analysis>)>> = Mutex::new(Vec::new());
+
+/// `sample`'s analysis, made once.
+fn analysis(sample: &Arc<SampleData>) -> Arc<slicer::Analysis> {
+    let memo = || ANALYSES.lock().unwrap_or_else(PoisonError::into_inner);
+    {
+        let mut memo = memo();
+        memo.retain(|(s, _)| s.strong_count() > 0);
+        if let Some((_, found)) = memo.iter().find(|(s, _)| s.as_ptr() == Arc::as_ptr(sample)) {
+            return found.clone();
+        }
+    }
+    #[cfg(test)]
+    ANALYSED.set(ANALYSED.get() + 1);
+    let made = Arc::new(slicer::Analysis::new(sample));
+    memo().push((Arc::downgrade(sample), made.clone()));
+    made
+}
+
 /// The Sensitivities [`SLICES`] keeps per loop.
 const PER_LOOP: usize = 4;
 
@@ -69,7 +91,10 @@ pub(crate) fn slices(sample: &Arc<SampleData>, sensitivity: f32) -> Arc<[usize]>
     }
     #[cfg(test)]
     DETECTS.set(DETECTS.get() + 1);
-    let slices: Arc<[usize]> = slicer::detect(sample, sensitivity).into();
+    let slices: Arc<[usize]> = match sensitivity > 0.0 {
+        true => analysis(sample).slices(sample, sensitivity).into(),
+        false => slicer::detect(sample, sensitivity).into(),
+    };
     let mut memo = memo();
     let mine = |(s, ..): &Sliced| s.as_ptr() == key.0;
     if memo.iter().filter(|s| mine(s)).count() >= PER_LOOP {
@@ -82,6 +107,8 @@ pub(crate) fn slices(sample: &Arc<SampleData>, sensitivity: f32) -> Arc<[usize]>
 
 #[cfg(test)]
 thread_local! {
+    /// The loops [`analysis`] measured on this thread.
+    static ANALYSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// The loops [`slices`] detected on this thread.
     static DETECTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -292,6 +319,24 @@ mod tests {
             let panel = settings_from_cstm(TYPE_ID, &blob).unwrap()[&3100];
             assert_eq!(panel, want, "{blob:?}");
         }
+    }
+
+    /// A drag of the Sensitivity knob over a loop measures it once, whatever the number of steps.
+    #[test]
+    fn a_sensitivity_drag_measures_the_loop_once() {
+        let sample = Arc::new(SampleData {
+            left: (0..200_000)
+                .map(|i| ((i % 9_000) as f32 * -0.002).exp() * (i as f32 * 0.3).sin())
+                .collect(),
+            sample_rate: 44_100,
+            ..SampleData::default()
+        });
+        let before = ANALYSED.get();
+        let counts: Vec<usize> = (0..=100)
+            .map(|i| slices(&sample, i as f32 / 100.0).len())
+            .collect();
+        assert_eq!(ANALYSED.get(), before + 1);
+        assert!(counts[100] > 1, "{counts:?}");
     }
 
     #[test]

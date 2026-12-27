@@ -211,6 +211,8 @@ struct FlChannel {
     volume: Option<f64>,
     /// 0..=12800, 6400 = centre.
     pan: Option<f64>,
+    /// An automation clip's Min and Max (0..=12800), which its channel keeps where others keep their pan and volume.
+    range: Option<(f64, f64)>,
     insert: Option<i32>,
     sample: Option<String>,
     root: Option<u8>,
@@ -530,6 +532,7 @@ impl FlChannel {
                 };
                 self.pan = at(0).map(f64::from);
                 self.volume = at(4).map(f64::from);
+                self.range = self.pan.zip(self.volume);
             }
             id::CH_VOL_WORD => self.volume = self.volume.or(Some(f64::from(int(e)))),
             id::CH_PAN_WORD => self.pan = self.pan.or(Some(f64::from(int(e)))),
@@ -900,17 +903,19 @@ impl Build<'_> {
         let project = self.project;
         for item in project.playlist() {
             let Err(auto) = item.source else { continue };
-            let Some(data) = project
-                .channels
-                .iter()
-                .find(|c| c.iid == auto)
-                .and_then(|c| c.automation.as_deref())
-            else {
+            let Some(clip) = project.channels.iter().find(|c| c.iid == auto) else {
                 continue;
             };
-            let Some(points) = auto_points(data) else {
+            let Some(mut points) = clip.automation.as_deref().and_then(auto_points) else {
                 continue;
             };
+            // The points run from the clip's Min to its Max: FL makes a tempo clip span 60 to 180 BPM, not all of 10 to
+            // 522.
+            if let Some((min, max)) = clip.range {
+                for (_, value) in &mut points {
+                    *value = ((min + *value * (max - min)) / 12800.0).clamp(0.0, 1.0);
+                }
+            }
             for &(_, target) in project.links.iter().filter(|(c, _)| *c == auto) {
                 let Some((c, param)) = self.automated(target) else {
                     continue;
@@ -918,7 +923,15 @@ impl Build<'_> {
                 let start = self.ticks(f64::from(item.pos));
                 let visible = self.beats(f64::from(item.len.max(1)));
                 let offset = item.window.map_or(0.0, |(a, _)| a);
-                let pts: Vec<Point> = (points.iter())
+                // A clip cut on its left starts at the value its line has there.
+                let cut = points.windows(2).find_map(|w| {
+                    let ((a, from), (b, to)) = (w[0], w[1]);
+                    (a + 1e-9 < offset && offset + 1e-9 < b)
+                        .then(|| (offset, from + (to - from) * (offset - a) / (b - a)))
+                });
+                let last = (points.last().copied()).filter(|p| p.0 + 1e-9 < offset);
+                let start_point = cut.or(last.map(|(_, value)| (offset, value)));
+                let pts: Vec<Point> = (start_point.iter().chain(&points))
                     .filter(|(beat, _)| *beat + 1e-9 >= offset && *beat - offset <= visible + 1e-9)
                     .map(|&(beat, value)| {
                         let value = match param {
