@@ -36,7 +36,8 @@ use crate::content::install::{self, Progress, SHIPPED_RELEASE};
 /// The project's GitHub repository.
 pub const REPO: &str = "daijro/honeydew";
 /// Its latest release, in GitHub's API.
-const LATEST: &str = "https://api.github.com/repos/Ege-1615/CL-Studio-Mobile/releases/latest";
+/// By the number of WL Studio's repository, which stays when the repository is renamed.
+const LATEST: &str = "https://api.github.com/repositories/1513490149/releases/latest";
 /// Its sound library releases' tags (`sounds-<version>`), each made when its release is published.
 const SOUNDS_TAGS: &str =
     "https://api.github.com/repos/daijro/honeydew/git/matching-refs/tags/sounds-";
