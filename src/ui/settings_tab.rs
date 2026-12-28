@@ -196,6 +196,7 @@ enum Kind {
     /// The plugin folders the user added (the label) and `Add folder` ([`SettingsTab::take_plugin_action`]).
     PluginFolders,
     /// WL Studio, on a phone: what runs Windows plugins (the label) and `Download` or `Remove`.
+    #[cfg_attr(not(bridged), allow(dead_code))]
     PluginRuntime,
     /// The scan's state (the label) and `Rescan`, which scans every plugin file again.
     PluginScan,

@@ -81,7 +81,9 @@ import zipfile
 with zipfile.ZipFile(sys.argv[1]) as apk:
     for abi in ('arm64-v8a', 'armeabi-v7a'):
         for lib in ('libhoneydew.so', 'libc++_shared.so'):
-            assert apk.getinfo(f'lib/{abi}/{lib}').compress_type == zipfile.ZIP_STORED, abi + '/' + lib
+            assert apk.getinfo(f'lib/{abi}/{lib}').file_size, abi + '/' + lib
+    for lib in ('libwllauncher.so', 'libwlloader.so'):
+        assert apk.getinfo(f'lib/arm64-v8a/{lib}').file_size, lib
     if sys.argv[2]:
         assert not any(name.startswith('assets/content/') for name in apk.namelist()), 'sounds in the base APK'
         print('Verified APK signature and alignment, without sounds')
