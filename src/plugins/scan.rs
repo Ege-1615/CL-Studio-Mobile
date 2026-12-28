@@ -76,6 +76,8 @@ pub enum Status {
     Empty,
     /// A plugin this program cannot load, as its file tells without loading it (a 32-bit plugin).
     Unsupported,
+    /// Not tried, as what runs plugins on a phone did not start: the next scan tries it.
+    Untried,
 }
 
 /// A plugin a scanned file offers (a `Descriptor` without its format and path).
@@ -309,7 +311,12 @@ pub fn sweep(found: &[Found], old: &Cache, all: bool, scanner: &Path) -> Cache {
     for (i, f) in found.iter().enumerate() {
         let (size, modified) = stamp(&f.path, f.format);
         match old_by.get(&(path_key(&f.path), f.format.as_str())) {
-            Some(p) if !all && p.size == size && p.modified == modified => {
+            Some(p)
+                if !all
+                    && p.size == size
+                    && p.modified == modified
+                    && p.status != Status::Untried =>
+            {
                 files[i] = Some((*p).clone())
             }
             _ => todo.push((i, size, modified)),
@@ -365,14 +372,7 @@ pub fn sweep(found: &[Found], old: &Cache, all: bool, scanner: &Path) -> Cache {
 fn scan_file(_scanner: &Path, path: &Path, format: Format) -> Scanned {
     match super::bridge::scan(path, format) {
         Ok(library) => Scanned::ok(library.plugins().iter().map(Record::of).collect()),
-        Err((crashed, why)) => {
-            let status = if crashed {
-                Status::Crashed
-            } else {
-                Status::Error
-            };
-            Scanned::failed(status, why)
-        }
+        Err((status, why)) => Scanned::failed(status, why),
     }
 }
 

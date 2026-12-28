@@ -1,5 +1,5 @@
 //! Windows plugins on a phone (WL Studio): a process under Wine and Box64 holds them (`crates/bridge`), and the app
-//! plays them through it. The runtime, some 300 MB of Wine and Box64 (`tools/wine/README.md`), is downloaded once, when
+//! plays them through it. The runtime, 200 MB of Wine and Box64 (`tools/wine/README.md`), is downloaded once, when
 //! the user asks for it ([`download`]); the two small programs that Android lets the app start come with the app.
 //!
 //! One process holds the plugins of the songs ([`load`]); one that crashes takes those with it, and the next plugin
@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+use super::scan::Status;
 use os_host::{Format, Library};
 use wl_bridge::client::{Bridge, Remote};
 
@@ -248,15 +249,49 @@ pub fn load(path: &Path, format: Format) -> Result<Arc<dyn Library>, String> {
     Ok(library)
 }
 
-/// Loads plugin file `path` to see what is in it; the error says whether its process ended over it.
-pub fn scan(path: &Path, format: Format) -> Result<Arc<Remote>, (bool, String)> {
-    let bridge = running(&SCANNING).map_err(|why| (false, why))?;
-    bridge
-        .load(path, format)
-        .map_err(|why| (!bridge.alive(), why))
+/// Starts the songs' process ahead of the first plugin, which would wait for it.
+pub fn warm() {
+    if installed() {
+        std::thread::spawn(|| {
+            if let Err(why) = running(&PLAYING) {
+                eprintln!("{why}");
+            }
+        });
+    }
+}
+
+/// Loads plugin file `path` to see what is in it.
+pub fn scan(path: &Path, format: Format) -> Result<Arc<Remote>, (Status, String)> {
+    let bridge = running(&SCANNING).map_err(|why| (Status::Untried, why))?;
+    bridge.load(path, format).map_err(|why| {
+        let status = match bridge.alive() {
+            true => Status::Error,
+            false => Status::Crashed,
+        };
+        (status, why)
+    })
 }
 
 /// The scan is over: its process goes.
 pub fn scanned() {
     *SCANNING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The published runtime, downloaded and unpacked as on a phone: into `WL_BRIDGED_RUNTIME`.
+    #[test]
+    #[ignore = "downloads the runtime"]
+    fn the_runtime_installs() {
+        install().unwrap();
+        let dir = dir().unwrap();
+        for file in ["box64", "wl-bridge.exe", "wine/bin/wine", MARK] {
+            assert!(dir.join(file).is_file(), "{file}");
+        }
+        let linked = dir.join("wine/lib/wine/x86_64-windows/ntdll.dll");
+        assert!(linked.is_file(), "the libraries' link");
+        assert!(dir.join("prefix/dosdevices/c:/windows").is_dir());
+    }
 }

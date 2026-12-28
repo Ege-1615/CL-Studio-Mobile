@@ -17,7 +17,7 @@ use crate::wire::{self, In, Out};
 /// Wine's first start makes its folder, which takes a phone a while.
 const START: Duration = Duration::from_secs(240);
 /// A plugin may read a library of samples as it loads.
-const ANSWER: Duration = Duration::from_secs(120);
+const ANSWER: Duration = Duration::from_secs(60);
 /// A block that takes longer than this never comes.
 const BLOCK: Duration = Duration::from_secs(10);
 /// What [`Plugin::stopped`] says once the process is gone.
@@ -73,7 +73,14 @@ impl Bridge {
 
     /// Loads plugin file `path`: the plugins in it, or why there are none.
     pub fn load(self: &Arc<Self>, path: &Path, format: Format) -> Result<Arc<Remote>, String> {
-        let ended = |e: io::Error| format!("the plugin process ended while loading it ({e})");
+        // An answer that comes too late would be taken for the next one's: the process goes.
+        let ended = |e: io::Error| {
+            if let Ok(mut child) = self.child.lock() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            format!("the plugin process ended while loading it ({e})")
+        };
         let mut control = self
             .control
             .lock()

@@ -547,7 +547,7 @@ fn plugin_runtime_question() -> Nav {
     let lines = vec![
         "Download the Windows plugin support?".into(),
         format!(
-            "About {} MB, and 400 MB of the phone's storage. Without Wi-Fi it uses your mobile data.",
+            "About {} MB, and 200 MB of the phone's storage. Without Wi-Fi it uses your mobile data.",
             bridge::MB.trim()
         ),
         "It runs 64-bit VST3, VST2 and CLAP plugins through Wine and Box64. It is new: some plugins will not start, and \

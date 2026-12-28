@@ -481,9 +481,12 @@ The X opens the project without the rest.|X'e basarsan proje kalan pluginler olm
 This project did not finish opening last time.|Bu projenin açılması geçen sefer tamamlanmadı.|Este proyecto no terminó de abrirse la última vez.
 Without plugins|Pluginsiz|Sin plugins
 Windows plugin support|Windows plugin desteği|Compatibilidad con plugins de Windows
-Needed to run Windows plugins|Windows pluginleri için gerekli|Necesaria para los plugins de Windows
-Installed|Kurulu|Instalada
-Unpacking…|Açılıyor…|Extrayendo…
+To run Windows plugins|Windows pluginlerini çalıştırmak için|Para usar plugins de Windows
+Windows plugins: supported|Windows pluginleri: destek kurulu|Plugins de Windows: listo
+Windows plugins: unpacking…|Windows pluginleri: açılıyor…|Plugins de Windows: extrayendo…
+Plugins found:|Bulunan plugin:|Plugins encontrados:
+did not load:|açılmayan:|no cargaron:
+All controls|Tüm ayarlar|Todos los controles
 The folders of your .vst3, .dll and .clap|.vst3, .dll ve .clap dosyalarının klasörleri|Las carpetas de tus .vst3, .dll y .clap
 Remove the Windows plugin support?|Windows plugin desteği kaldırılsın mı?|¿Quitar la compatibilidad con plugins de Windows?
 Your plugin files stay where they are.|Plugin dosyaların yerinde kalır.|Tus archivos de plugins se quedan donde están.

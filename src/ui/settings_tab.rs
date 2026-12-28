@@ -235,7 +235,7 @@ pub enum PluginAction {
 }
 
 /// The plugin rows, before `Advanced:`, where plugins are hosted ([`SettingsTab::plugins`]).
-#[cfg(any(not(bridged), test))]
+#[cfg(not(bridged))]
 const PLUGIN_ROWS: [Row; 4] = [
     row("Plugins (VST3, VST2, CLAP):", Kind::Header),
     row("Plugin folders", Kind::PluginFolders),
@@ -1228,13 +1228,16 @@ impl SettingsTab {
                     use crate::plugins::bridge::{self, Job};
                     let mb = |n: u64| n / 1_000_000;
                     let (state, button) = match bridge::job() {
-                        Job::Downloading(done, all) => {
-                            (format!("Downloading {} of {} MB", mb(done), mb(all)), None)
-                        }
-                        Job::Unpacking => ("Unpacking…".into(), None),
+                        Job::Downloading(done, all) => (
+                            format!("Windows plugins: {} / {} MB", mb(done), mb(all)),
+                            None,
+                        ),
+                        Job::Unpacking => ("Windows plugins: unpacking…".into(), None),
                         Job::Failed(why) => (why, Some("Download")),
-                        Job::None if bridge::installed() => ("Installed".into(), Some("Remove")),
-                        Job::None => ("Needed to run Windows plugins".into(), Some("Download")),
+                        Job::None if bridge::installed() => {
+                            ("Windows plugins: supported".into(), Some("Remove"))
+                        }
+                        Job::None => ("To run Windows plugins".into(), Some("Download")),
                     };
                     let (room, size) = (before(button_rect), FontSize::Pt10.points() as u8);
                     shrink(
@@ -1282,8 +1285,12 @@ impl SettingsTab {
                     let found = crate::plugins::available().len();
                     let (_, failed) = crate::plugins::scan_counts();
                     match failed {
-                        0 => format!("{found} plugins found"),
-                        _ => format!("{found} plugins found, {failed} files did not load"),
+                        0 => format!("{} {found}", crate::i18n::tr("Plugins found:")),
+                        _ => format!(
+                            "{} {found}, {} {failed}",
+                            crate::i18n::tr("Plugins found:"),
+                            crate::i18n::tr("did not load:")
+                        ),
                     }
                 };
                 let (room, size) = (before(button_rect), FontSize::Pt10.points() as u8);
