@@ -238,13 +238,7 @@ fn about(plugin: &SharedPlugin) -> Result<Out, String> {
             out.f64(v);
         }
         out.u32(p.steps);
-        let flags = [
-            p.automatable,
-            p.read_only,
-            p.hidden,
-            p.bypass,
-            p.enumerated,
-        ];
+        let flags = [p.automatable, p.read_only, p.hidden, p.bypass, p.enumerated];
         out.u8((flags.iter().enumerate()).fold(0, |bits, (i, &on)| bits | u8::from(on) << i));
         out.f64(plugin.param_value(p.id).unwrap_or(p.default));
     }

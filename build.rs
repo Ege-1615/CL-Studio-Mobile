@@ -6,7 +6,16 @@ fn main() {
     // Third-party plugins (VST3, VST2, CLAP) are hosted on the desktop only: not on the web, Android or iOS.
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if arch != "wasm32" && os != "android" && os != "ios" {
+    // WL Studio: on a 64-bit ARM phone they are Windows ones, in a process of their own (`plugins::bridge`). On Linux
+    // `WL_BRIDGED` builds the same, to try it.
+    println!("cargo::rustc-check-cfg=cfg(bridged)");
+    println!("cargo::rerun-if-env-changed=WL_BRIDGED");
+    let bridged = (os == "android" && arch == "aarch64")
+        || (os == "linux" && std::env::var_os("WL_BRIDGED").is_some());
+    if bridged {
+        println!("cargo::rustc-cfg=bridged");
+    }
+    if arch != "wasm32" && os != "ios" && (os != "android" || bridged) {
         println!("cargo::rustc-cfg=plugin_host");
     }
     // `desktop`: the desktop sound modes and the MCP token (getrandom). `x11`: plugin editor

@@ -2,8 +2,9 @@
 //! CLAP) on the desktop: scanning, an instance per plugin module of the song, the engines' share of it, the plugins'
 //! own editors. Built on Lemon Studio's plugin hosts (`vendor/lemon-studio`).
 //!
-//! On the web and Android only the built-in plugins are hosted: a song's other plugin modules are kept as they are
-//! (their state saved back untouched) and play nothing.
+//! On the web only the built-in plugins are hosted: a song's other plugin modules are kept as they are (their state saved
+//! back untouched) and play nothing. On a 64-bit ARM phone Windows plugins run too, in a process of their own under Wine
+//! ([`bridge`]).
 //!
 //! Windows plugins on Linux: yabridge and its fork vstbridge wrap them as native Linux VST2 and VST3 plugins in
 //! `~/.vst/yabridge` and `~/.vst3/yabridge`, which the default search folders include ([`scan::default_folders`]), so
@@ -15,6 +16,8 @@ pub(crate) use engine::{begin_callback, lock_stats};
 #[cfg(multi_core)]
 pub(crate) use engine::{share_wait, wait_window};
 mod host;
+#[cfg(bridged)]
+pub mod bridge;
 #[cfg(plugin_host)]
 pub mod scan;
 mod window;

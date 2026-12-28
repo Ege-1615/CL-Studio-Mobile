@@ -2130,6 +2130,7 @@ dependencies = [
  "wgpu",
  "windows-sys 0.61.2",
  "winresource",
+ "wl-bridge",
  "x11rb",
 ]
 

@@ -114,7 +114,11 @@ mod tests {
         std::fs::create_dir_all(dir.join("In/Deep.vst3/Contents/x86_64-win")).unwrap();
         std::fs::write(dir.join("Not.dll"), b"MZ and nothing else").unwrap();
         std::fs::write(dir.join("Linux.vst3"), b"\x7FELF").unwrap();
-        std::fs::write(dir.join("In/Deep.vst3/Contents/x86_64-win/Deep.vst3"), b"MZ").unwrap();
+        std::fs::write(
+            dir.join("In/Deep.vst3/Contents/x86_64-win/Deep.vst3"),
+            b"MZ",
+        )
+        .unwrap();
         assert_eq!(discover(&[dir.clone()]), []);
         std::fs::remove_dir_all(dir).unwrap();
     }

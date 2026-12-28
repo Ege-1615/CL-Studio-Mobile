@@ -74,7 +74,10 @@ impl Bridge {
     /// Loads plugin file `path`: the plugins in it, or why there are none.
     pub fn load(self: &Arc<Self>, path: &Path, format: Format) -> Result<Arc<Remote>, String> {
         let ended = |e: io::Error| format!("the plugin process ended while loading it ({e})");
-        let mut control = self.control.lock().map_err(|_| "the plugin process ended")?;
+        let mut control = self
+            .control
+            .lock()
+            .map_err(|_| "the plugin process ended")?;
         let mut ask = Out::new(wire::SCAN);
         ask.str(format.as_str());
         ask.str(&path.to_string_lossy());
@@ -174,8 +177,8 @@ impl Library for Remote {
             .clone();
         let ended = |e: io::Error| format!("{}: the plugin process ended ({e})", desc.name);
         let mut stream = {
-            let mut control = (self.bridge.control.lock())
-                .map_err(|_| "the plugin process ended".to_owned())?;
+            let mut control =
+                (self.bridge.control.lock()).map_err(|_| "the plugin process ended".to_owned())?;
             Out::new(wire::CREATE).send(&mut *control).map_err(ended)?;
             accept(&self.bridge.listener, &self.bridge.token, ANSWER, None).map_err(ended)?
         };
@@ -412,14 +415,7 @@ impl Instrument for Instance {
         self.note_start(offset, key, velocity, start, NoteLevels::default());
     }
 
-    fn note_start(
-        &mut self,
-        offset: u32,
-        key: u8,
-        velocity: f32,
-        start: f32,
-        levels: NoteLevels,
-    ) {
+    fn note_start(&mut self, offset: u32, key: u8, velocity: f32, start: f32, levels: NoteLevels) {
         let out = self.event(wire::NOTE_START, offset, key.into());
         for v in [velocity, start, levels.pan, levels.mod_x, levels.mod_y] {
             out.f32(v);

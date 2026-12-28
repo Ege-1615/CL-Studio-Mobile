@@ -15,8 +15,10 @@ cd "$source/../wine-build"
   --without-unwind --without-usb --without-v4l2 --without-vulkan --without-wayland --without-x CFLAGS="-O2" CROSSCFLAGS="-O2" >configure.log ||
   { tail -30 configure.log; exit 1; }
 make -j"$(nproc)" >make.log 2>&1 || { tail -40 make.log; exit 1; }
-make install-lib DESTDIR="$to/wine" >install.log 2>&1 || { tail -20 install.log; exit 1; }
+make install DESTDIR="$to/wine" >install.log 2>&1 || { tail -20 install.log; exit 1; }
 cd "$to"
+ls wine wine/bin
+[ -e wine/bin/wine ] || cp wine/bin/wine64 wine/bin/wine
 find wine -name '*.a' -delete
 rm -rf wine/share/man wine/share/applications wine/include
 find wine/lib/wine/x86_64-windows -type f -exec x86_64-w64-mingw32-strip --strip-unneeded {} + 2>/dev/null || true

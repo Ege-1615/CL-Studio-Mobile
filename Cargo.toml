@@ -77,6 +77,10 @@ web-sys = { version = "0.3.106", features = ["Window", "Storage", "BeforeUnloadE
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 eframe = "0.33.3"
 
+# Windows plugins on a phone, in a process of their own (`plugins::bridge`); on Linux to try it (`WL_BRIDGED`).
+[target.'cfg(any(target_os = "android", target_os = "linux"))'.dependencies]
+wl-bridge = { path = "crates/bridge" }
+
 [target.'cfg(target_os = "android")'.dependencies]
 # NativeActivity does not support eframe's accesskit integration.
 eframe = { version = "0.33.3", default-features = false, features = ["default_fonts", "glow", "android-native-activity"] }

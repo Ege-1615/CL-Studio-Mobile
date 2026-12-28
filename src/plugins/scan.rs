@@ -9,11 +9,17 @@
 //! [`ARG`]), so that a plugin that crashes, hangs or opens a window while it loads cannot harm the app; the results
 //! are cached by file size and modification time, so a file is scanned again only when it changes (or on a Rescan).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+#[cfg(not(bridged))]
+use std::collections::HashSet;
+#[cfg(not(bridged))]
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+#[cfg(not(bridged))]
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+#[cfg(not(bridged))]
 use std::time::{Duration, Instant};
 
 use os_host::{Descriptor, Format, Kind, Library};
@@ -22,17 +28,21 @@ use serde::{Deserialize, Serialize};
 /// The scanner's command-line switch: `honeydew-native --scan-plugin <format> <path>`.
 pub const ARG: &str = "--scan-plugin";
 /// The scanner's one line on standard output starts with this.
+#[cfg(not(bridged))]
 const TAG: &str = "HDSCAN ";
 /// A scanner still running after this is ended (status `timed out`).
+#[cfg(not(bridged))]
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// Scanners running at the same time.
-const WORKERS: usize = 4;
+const WORKERS: usize = if cfg!(bridged) { 1 } else { 4 };
 /// How deep below a search folder plugin files are looked for.
+#[cfg(not(bridged))]
 const MAX_DEPTH: u32 = 8;
 
 /// The folders searched by default: the standard VST3, CLAP and VST2 folders of the platform, and on Linux the
 /// folders yabridge (and its fork vstbridge) put their bridged Windows plugins in, `~/.vst3/yabridge`,
 /// `~/.vst/yabridge` and `~/.clap/yabridge`. Each is searched for every format.
+#[cfg(not(bridged))]
 pub fn default_folders() -> Vec<PathBuf> {
     let mut dirs = os_vst3::standard_dirs();
     dirs.extend(os_clap::standard_dirs());
@@ -46,6 +56,12 @@ pub fn default_folders() -> Vec<PathBuf> {
     let mut seen = HashSet::new();
     dirs.retain(|d| seen.insert(path_key(d)));
     dirs
+}
+
+/// A phone has no folder of its own for them: the user adds theirs.
+#[cfg(bridged)]
+pub fn default_folders() -> Vec<PathBuf> {
+    Vec::new()
 }
 
 /// What scanning a file gave.
@@ -163,6 +179,7 @@ pub struct Found {
 
 /// The plugin files in `folders`: `.clap` files (bundles on macOS), `.vst3` bundles or files and VST2 plugins
 /// (libraries that export a VST2 entry point, `.vst` bundles on macOS); a bundle is not searched inside. Each file once.
+#[cfg(not(bridged))]
 pub fn discover(folders: &[PathBuf]) -> Vec<Found> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
@@ -173,6 +190,7 @@ pub fn discover(folders: &[PathBuf]) -> Vec<Found> {
     out
 }
 
+#[cfg(not(bridged))]
 fn walk(
     dir: &Path,
     depth: u32,
@@ -210,14 +228,32 @@ fn walk(
     }
 }
 
-/// A file's size and modification time: a bundle's module inside it (VST3; CLAP and VST2 on macOS), else the file.
-fn stamp(path: &Path, format: Format) -> (u64, u64) {
-    let module = match format {
+/// The Windows plugins in `folders`.
+#[cfg(bridged)]
+pub fn discover(folders: &[PathBuf]) -> Vec<Found> {
+    let found = wl_bridge::files::discover(folders).into_iter();
+    found.map(|(path, format)| Found { path, format }).collect()
+}
+
+/// The library in plugin file `path`.
+#[cfg(not(bridged))]
+fn module_file(path: &Path, format: Format) -> PathBuf {
+    match format {
         Format::Vst3 => os_vst3::module_file(path),
         Format::Clap => os_clap::module_file(path),
         Format::Vst2 => os_vst2::module_file(path),
         Format::Native => path.to_path_buf(),
-    };
+    }
+}
+
+#[cfg(bridged)]
+fn module_file(path: &Path, format: Format) -> PathBuf {
+    wl_bridge::files::module(path, format).unwrap_or_else(|| path.to_path_buf())
+}
+
+/// A file's size and modification time: a bundle's module inside it (VST3; CLAP and VST2 on macOS), else the file.
+fn stamp(path: &Path, format: Format) -> (u64, u64) {
+    let module = module_file(path, format);
     let file = if module.exists() {
         module
     } else {
@@ -324,8 +360,25 @@ pub fn sweep(found: &[Found], old: &Cache, all: bool, scanner: &Path) -> Cache {
     }
 }
 
+/// Scans one file in a plugin process ([`super::bridge`]).
+#[cfg(bridged)]
+fn scan_file(_scanner: &Path, path: &Path, format: Format) -> Scanned {
+    match super::bridge::scan(path, format) {
+        Ok(library) => Scanned::ok(library.plugins().iter().map(Record::of).collect()),
+        Err((crashed, why)) => {
+            let status = if crashed {
+                Status::Crashed
+            } else {
+                Status::Error
+            };
+            Scanned::failed(status, why)
+        }
+    }
+}
+
 /// Scans one file: a plugin this program cannot load (its file tells) is not tried at all; the others are loaded in a
 /// scanner process.
+#[cfg(not(bridged))]
 fn scan_file(scanner: &Path, path: &Path, format: Format) -> Scanned {
     if let Some(why) = (format == Format::Vst2)
         .then(|| os_vst2::unsupported(path))
@@ -337,6 +390,7 @@ fn scan_file(scanner: &Path, path: &Path, format: Format) -> Scanned {
 }
 
 /// Scans file `path` in a scanner process, the program `scanner`.
+#[cfg(not(bridged))]
 fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
     let mut cmd = std::process::Command::new(scanner);
     cmd.arg(ARG)
@@ -407,6 +461,7 @@ fn scan_in_child(scanner: &Path, path: &Path, format: Format) -> Scanned {
 }
 
 /// The outcome of a scanner's line.
+#[cfg(not(bridged))]
 fn parse(line: &str) -> Scanned {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else {
         return Scanned::failed(Status::Error, "the scanner's answer was unreadable");
@@ -428,7 +483,14 @@ fn parse(line: &str) -> Scanned {
     Scanned::failed(status, error)
 }
 
+/// Loads plugin file `path` of `format` in the plugin process.
+#[cfg(bridged)]
+pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String> {
+    super::bridge::load(path, format)
+}
+
 /// Loads plugin file `path` of `format` under the crash guard.
+#[cfg(not(bridged))]
 pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String> {
     let load = || -> Result<Arc<dyn Library>, String> {
         match format {
@@ -449,6 +511,7 @@ pub fn load_file(path: &Path, format: Format) -> Result<Arc<dyn Library>, String
 
 /// The scanner process (`args` are the ones after [`ARG`]): loads one plugin file, prints its plugin list as one
 /// tagged JSON line and ends at once, without unloading the plugin (its clean-up code never runs).
+#[cfg(not(bridged))]
 pub fn child_main(args: &[String]) -> ! {
     #[cfg(windows)]
     unsafe {
@@ -491,7 +554,7 @@ pub fn child_main(args: &[String]) -> ! {
     std::process::exit(0)
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(bridged)))]
 mod tests {
     use os_vst3::framed;
 

@@ -252,7 +252,10 @@ fn start_scan(host: &mut Host, folders: Vec<PathBuf>, all: bool, scanner: PathBu
         .name("plugin scan".into())
         .spawn(move || {
             let found = scan::discover(&folders);
-            let _ = tx.send(scan::sweep(&found, &old, all, &scanner));
+            let swept = scan::sweep(&found, &old, all, &scanner);
+            #[cfg(bridged)]
+            super::bridge::scanned();
+            let _ = tx.send(swept);
             os_host::wake();
         });
     if spawned.is_ok() {
