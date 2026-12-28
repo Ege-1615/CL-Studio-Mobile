@@ -24,8 +24,11 @@ version only: Android can't run them.
 
 - Two interfaces, Mobile and PC (SETTINGS > `Interface:`)
 - Opens `.flp`, `.flm` and `.mid` projects and saves `.flp` with slide notes
+- FLP files keep FL Studio's own SoundFont Player, Slicex, Fruity Slicer, DirectWave, FPC and Sytrus channels, and the
+  settings of most of its mixer effects
 - 23 WL Studio Plugins (synths, samplers, effects) and six effects of its own
-- VST2, VST3 and CLAP plugins on Windows, with slide notes; `.sf2` and `.dwp` instruments
+- VST2, VST3 and CLAP plugins on Windows, with slide notes; `.sf2` and `.dwp` instruments from
+  your own library and SoundFont folders
 - Time stretch and pitch for samples, and a smooth-sound mode for heavy projects
 - Download Plugin: unpacks a plugin's setup file; phones take the sounds and presets out of it
 - Automation clips, tempo changes, a slicer with slide notes
