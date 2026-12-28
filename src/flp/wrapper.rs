@@ -184,7 +184,7 @@ pub fn encode(base: Option<&[u8]>, p: &PluginRef) -> Vec<u8> {
         r.remove(rec::FOURCC);
         r.remove(rec::VST_VERSION);
     }
-    r.set(rec::STATE, p.state.to_vec());
+    r.set(rec::STATE, stored(p));
     r.set(rec::NAME, p.name.as_bytes().to_vec());
     r.set(rec::PATH, p.path.as_bytes().to_vec());
     if !p.vendor.is_empty() || r.get(rec::VENDOR).is_some() {
@@ -200,6 +200,18 @@ pub fn encode(base: Option<&[u8]>, p: &PluginRef) -> Vec<u8> {
         Some(b) if decode(b).as_ref().is_some_and(same) => b.to_vec(),
         _ => out,
     }
+}
+
+/// `p`'s state as FL Studio's wrapper keeps it: a VST3 one in its own frame (WL Studio), any other as it is.
+fn stored(p: &PluginRef) -> Vec<u8> {
+    #[cfg(plugin_host)]
+    if p.format == "vst3"
+        && let Some(preset) = os_vst3::preset::Preset::parse(&p.state)
+    {
+        let ids: Vec<u32> = p.params.iter().map(|p| p.id).collect();
+        return os_vst3::to_fl(&preset.component, &preset.controller, &ids);
+    }
+    p.state.to_vec()
 }
 
 /// The name a wrapper state shows for its plugin (record 54), if `data` is one.

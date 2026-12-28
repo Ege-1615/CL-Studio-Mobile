@@ -511,4 +511,20 @@ mod tests {
         assert_eq!(framed(b"a plain state of its own"), []);
         assert_eq!(framed(&[]), []);
     }
+
+    /// WL Studio: FL Studio's own frame, there and back; a cut one is none.
+    #[test]
+    fn fl_studios_vst3_frame_is_read_and_written() {
+        let state = os_vst3::to_fl(b"component", b"controller", &[0, 7]);
+        // As OTT's in a project: the version, the record of 64 bytes, then the component's.
+        assert_eq!(
+            state[..17],
+            [1, 0, 0, 0, 1, 0, 0, 0, 64, 0, 0, 0, 0, 0, 0, 0, 1]
+        );
+        assert_eq!(state[80..92], [3, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0]);
+        let parts = (b"component".to_vec(), b"controller".to_vec());
+        assert_eq!(framed(&state), [parts]);
+        assert_eq!(os_vst3::from_fl(&state[..state.len() - 1]), None);
+        assert_eq!(os_vst3::from_fl(&state[..9]), None);
+    }
 }

@@ -1057,11 +1057,21 @@ impl Plugin {
                 _ => false,
             };
         }
+        if data.starts_with(&FL_HEAD) && from_fl(data).is_none() {
+            return false;
+        }
         framed(data).into_iter().any(|(component, controller)| self.set_parts(component, controller))
             || self.set_parts(data.to_vec(), Vec::new())
     }
 
     fn set_parts(&mut self, component: Vec<u8>, controller: Vec<u8>) -> bool {
+        // One that took the whole frame for its state gave it back as such.
+        if let Some((component, controller)) = from_fl(&component) {
+            return self.set_parts(component, controller);
+        }
+        if spoiled(&component) {
+            return true;
+        }
         unsafe {
             let s = Stream::create(component.clone());
             if self.component.set_state(s.shared()) != kResultOk {
@@ -1553,6 +1563,9 @@ mod tests;
 /// The component's and the controller's state in `data`, by each frame that fits it exactly (WL Studio): a whole
 /// `.vstpreset` after a short header, or each part after its length (32 or 64 bits), after a version word or none.
 pub fn framed(data: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
+    if let Some(parts) = from_fl(data) {
+        return vec![parts];
+    }
     let mut found = Vec::new();
     let preset = data.windows(4).take(64).position(|w| w == b"VST3");
     if let Some(p) = preset.and_then(|at| preset::Preset::parse(&data[at..])) {
@@ -1576,4 +1589,52 @@ pub fn framed(data: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
         }
     }
     found
+}
+
+/// The start of every VST3 state FL Studio's wrapper keeps: its version, then the first record's id and size.
+const FL_HEAD: [u8; 9] = [1, 0, 0, 0, 1, 0, 0, 0, 0x40];
+
+/// The component's and the controller's state in the frame of FL Studio's wrapper (WL Studio): a version word, then
+/// `u32` id, `u64` size and as many bytes each: 1 is 64 bytes of its own, 3 the component's state, 2 the controller's,
+/// 4 the ids of its params. `None` for bytes that are not exactly that.
+pub fn from_fl(data: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    let mut rest = data.strip_prefix(&FL_HEAD[..4])?;
+    let (mut component, mut controller) = (None, Vec::new());
+    let mut first = true;
+    while !rest.is_empty() {
+        let id = u32::from_le_bytes(rest.get(..4)?.try_into().ok()?);
+        let size = usize::try_from(u64::from_le_bytes(rest.get(4..12)?.try_into().ok()?)).ok()?;
+        let body = rest.get(12..size.checked_add(12)?)?;
+        if std::mem::take(&mut first) && (id, size) != (1, 64) {
+            return None;
+        }
+        match id {
+            3 => component = Some(body.to_vec()),
+            2 => controller = body.to_vec(),
+            _ => {}
+        }
+        rest = &rest[12 + size..];
+    }
+    Some((component?, controller))
+}
+
+/// The two parts as FL Studio's wrapper keeps them ([`from_fl`]), with the ids of the plugin's params.
+pub fn to_fl(component: &[u8], controller: &[u8], params: &[u32]) -> Vec<u8> {
+    let mut first = [0; 64];
+    first[0] = 1;
+    let mut ids = (params.len() as u32).to_le_bytes().to_vec();
+    ids.extend(params.iter().flat_map(|id| id.to_le_bytes()));
+    let mut out = FL_HEAD[..4].to_vec();
+    for (id, body) in [(1u32, &first[..]), (3, component), (2, controller), (4, &ids)] {
+        out.extend(id.to_le_bytes());
+        out.extend((body.len() as u64).to_le_bytes());
+        out.extend(body);
+    }
+    out
+}
+
+/// A state saved before [`from_fl`] could hold what a plugin made of FL Studio's frame: nothing but its start, which
+/// Kilohearts' answer with an error each. It is no state: the plugin starts as new.
+fn spoiled(component: &[u8]) -> bool {
+    component == FL_HEAD
 }
