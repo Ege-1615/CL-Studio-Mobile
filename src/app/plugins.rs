@@ -9,13 +9,18 @@
 use eframe::egui;
 use honeydew_audio::device::AudioCommand;
 
-use super::HoneydewApp;
+use super::{HoneydewApp, LastSong};
+use crate::audio_link::Handover;
+use crate::metrics::Metrics;
 use crate::plugins;
 use crate::song::AutomationTarget;
-use crate::ui::views::{Nav, Overlay, SongEdit};
+use crate::ui::UiCtx;
+use crate::ui::views::{self, Answer, Nav, Overlay, SongEdit};
 
 /// The message tag of the plugins' notices.
 const NOTICE_TAG: &str = "plugin notice";
+/// The question about a song whose opening did not end last time (WL Studio).
+const UNFINISHED_TAG: &str = "unfinished song";
 /// The message that offers to run the setup picked (WL Studio).
 #[cfg(not(target_arch = "wasm32"))]
 const SETUP_TAG: &str = "plugin setup";
@@ -142,6 +147,90 @@ impl HoneydewApp {
         // What a built-in plugin's editor saved where there is no save dialog (Tesla's `Save`, on Android and the web).
         for (path, bytes) in os_plugkit::embed::take_saved() {
             self.files.keep_saved(&path, bytes);
+        }
+    }
+
+    /// After the screens (WL Studio): while the song just opened starts its plugins, one a frame, which one is next and
+    /// how many are in, with an X that leaves the rest out; once all are in, the engine that plays them.
+    pub(super) fn plugins_load(&mut self, ctx: &egui::Context, m: &Metrics, tick: u64) {
+        self.unfinished_answer(ctx);
+        let Some((done, all, next)) = plugins::loading() else {
+            if std::mem::take(&mut self.plugins_loading) {
+                self.settings.interrupted_loading = false;
+                self.rebuild_as(tick, Handover::Edit);
+            }
+            return;
+        };
+        if !std::mem::replace(&mut self.plugins_loading, true)
+            && !self.settings_saved.interrupted_loading
+        {
+            // Kept before the first starts: a plugin that brings the app down, or never comes back, is asked about.
+            self.settings.interrupted_loading = true;
+            if let Some(storage) = self.storage.as_deref_mut() {
+                self.settings.save(storage);
+                storage.flush();
+            }
+            self.settings_saved = self.settings.clone();
+        }
+        let cx = UiCtx {
+            theme: &self.theme,
+            m,
+        };
+        let title = crate::i18n::tr("Loading the project's plugins...");
+        views::busy(ctx, &cx, title);
+        let hint = crate::i18n::tr("The X opens the project without the rest.");
+        let caption = format!("{} / {all}   {next}\n{hint}", done + 1);
+        if views::busy_progress(ctx, &cx, title, done as f32 / all as f32, &caption) {
+            plugins::skip_loading();
+        } else {
+            plugins::load_next();
+        }
+        ctx.request_repaint();
+    }
+
+    /// Asks whether to open `last`, whose opening did not end last time (the app was closed or went down in it).
+    pub(super) fn ask_unfinished(&mut self, last: LastSong) {
+        let name = match &last {
+            LastSong::Unsaved(state) => crate::project_files::recent_path_of(state),
+            LastSong::File(path) => Some(path.clone()),
+        };
+        let name = name.and_then(|p| Some(p.file_stem()?.to_string_lossy().into_owned()));
+        self.unfinished = Some(last);
+        self.navigate(Nav::Open(Overlay::Message {
+            tag: UNFINISHED_TAG,
+            lines: (name.into_iter())
+                .chain(["This project did not finish opening last time.".into()])
+                .collect(),
+            confirm: Some(("Open".into(), "Not now".into())),
+            extra: Some("Without plugins".into()),
+        }));
+    }
+
+    fn unfinished_answer(&mut self, ctx: &egui::Context) {
+        if self.unfinished.is_none() {
+            return;
+        }
+        let Some(answer) = self.nav.take_choice(UNFINISHED_TAG) else {
+            return;
+        };
+        let Some(last) = self.unfinished.take() else {
+            return;
+        };
+        match (answer, last) {
+            (Answer::No, LastSong::File(_)) => {}
+            // Its changes are nowhere else, and the next song's take their place.
+            (Answer::No, LastSong::Unsaved(state)) => match self.files.keep_recovered(&state) {
+                Ok(name) => {
+                    // The next start opens what is open now.
+                    self.files.autosave(self.song.clone());
+                    self.files.flash(&format!("Kept in My Songs as\n{name}"));
+                }
+                Err(err) => eprintln!("the last project was not kept: {err}"),
+            },
+            (answer, last) => {
+                self.skip_plugins = answer == Answer::Extra;
+                self.reopen(ctx, last);
+            }
         }
     }
 

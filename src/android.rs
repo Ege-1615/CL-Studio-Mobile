@@ -472,7 +472,7 @@ pub fn ask_all_files_access() {
 }
 
 /// A library folder picked ([`pick_library_folder`]): its path, or why there is none, until [`take_library_folder`].
-static LIBRARY_FOLDER: Mutex<Option<Result<String, String>>> = Mutex::new(None);
+static LIBRARY_FOLDER: Mutex<Option<Result<Vec<String>, String>>> = Mutex::new(None);
 
 /// Opens the system folder picker for a library folder (`HoneydewActivity.openLibraryFolder`): its path on the phone
 /// comes to [`take_library_folder`]; a cancel brings nothing.
@@ -487,7 +487,7 @@ pub fn pick_library_folder() {
 }
 
 /// The library folder picked since the last call: its path, or why it has none (another app's folder).
-pub fn take_library_folder() -> Option<Result<String, String>> {
+pub fn take_library_folder() -> Option<Result<Vec<String>, String>> {
     LIBRARY_FOLDER.lock().ok()?.take()
 }
 
@@ -499,7 +499,8 @@ pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onLibraryFolder
     error: jni::objects::JString<'_>,
 ) {
     let picked = match (text(&mut env, &path), text(&mut env, &error)) {
-        (Some(path), _) => Ok(path),
+        // One path or more, a NUL between two.
+        (Some(paths), _) => Ok(paths.split('\0').map(str::to_owned).collect()),
         (None, Some(error)) => Err(error),
         (None, None) => return,
     };

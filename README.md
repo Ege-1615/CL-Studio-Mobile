@@ -64,6 +64,9 @@ version only: Android can't run them.
 - **FL Studio's samples play:** the Ogg-compressed WAVs that FL Studio and its `.dwp` programs use open everywhere.
 - **SoundFont folder and library folders:** SETTINGS picks a SoundFont folder and any number of library folders, on Windows
   and Android.
+- **Projects full of plugins open step by step:** the screen names the plugin that loads and how many are left, and its X opens
+  the project without the rest. A project that did not finish opening is asked about at the next start.
+- **Several folders at once:** plugin folders and library folders take any number in one go, and each can be removed by itself.
 - **Time stretch:** tap an audio clip, `More...` > `Time stretch...`: its length by percent, half, double or to a number of
   bars, and its pitch, each without the other.
 - **Two interfaces:** Main menu > SETTINGS > `Interface:` picks `Mobile` (the one so far, unchanged) or `PC`: a toolbar with

@@ -800,6 +800,24 @@ impl ProjectFiles {
         Some(song)
     }
 
+    /// Writes the project of `state` ([`Self::unsaved_recent`]) into the songs folder under a name that is free; the name
+    /// (WL Studio).
+    pub fn keep_recovered(&self, state: &[u8]) -> std::io::Result<String> {
+        let (_, path, project) = recent_parts(state).ok_or(std::io::ErrorKind::InvalidData)?;
+        let user = self.user.as_ref().ok_or(std::io::ErrorKind::NotFound)?;
+        let dir = user.join(crate::ui::main_menu::SONGS_FOLDER);
+        let title = path.as_deref().map_or_else(|| "Untitled".into(), stem);
+        let name = |n: usize| match n {
+            1 => format!("{title} (recovered).flm"),
+            n => format!("{title} (recovered {n}).flm"),
+        };
+        let free = (1..1000).map(name).find(|name| !dir.join(name).exists());
+        let free = free.ok_or(std::io::ErrorKind::AlreadyExists)?;
+        std::fs::create_dir_all(&dir)?;
+        write_atomic(&dir.join(&free), project)?;
+        Ok(free)
+    }
+
     /// Waits for the [`RECENT_STATE`] write under way (at exit, before the process ends).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn join_autosave(&mut self) {
@@ -1669,6 +1687,11 @@ pub(crate) fn recent_parts(state: &[u8]) -> Option<(bool, Option<PathBuf>, &[u8]
         .ok()
         .filter(|p| !p.is_empty());
     Some((unsaved == b'1', path.map(PathBuf::from), &rest[end + 1..]))
+}
+
+/// The song file a [`RECENT_STATE`] file's bytes name.
+pub(crate) fn recent_path_of(state: &[u8]) -> Option<PathBuf> {
+    recent_parts(state)?.1
 }
 
 /// The app leaves the screen: Android's `onPause` and iOS's resign-active set it from their own threads ([`leave`]),

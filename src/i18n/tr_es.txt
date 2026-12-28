@@ -126,7 +126,7 @@ Sign In|Giriş yap|Iniciar sesión
 Plugins|Plugin'ler|Plugins
 Plugins (VST3, VST2, CLAP):|Plugin'ler (VST3, VST2, CLAP):|Plugins (VST3, VST2, CLAP):
 Plugin folders|Plugin klasörleri|Carpetas de plugins
-Forget my plugin folders|Plugin klasörlerimi unut|Olvidar mis carpetas de plugins
+Remove a plugin folder|Plugin klasörü kaldır|Quitar una carpeta de plugins
 Library folders|Kütüphane klasörleri|Carpetas de biblioteca
 Library folders:|Kütüphane klasörleri:|Carpetas de biblioteca:
 Remove a library folder|Kütüphane klasörü kaldır|Quitar una carpeta
@@ -475,3 +475,8 @@ The sound library could not be downloaded.|Ses kütüphanesi indirilemedi.|No se
 Restart WL Studio to use it.|Kullanmak için WL Studio'yu yeniden başlat.|Reinicia WL Studio para usarla.
 Later|Sonra|Más tarde
 From file…|Dosyadan…|Desde archivo…
+The folder to remove. Nothing in it is deleted.|Kaldırılacak klasör. İçindeki hiçbir şey silinmez.|La carpeta que se quita. No se borra nada de ella.
+Loading the project's plugins...|Projenin pluginleri yükleniyor...|Cargando los plugins del proyecto...
+The X opens the project without the rest.|X'e basarsan proje kalan pluginler olmadan açılır.|La X abre el proyecto sin los que faltan.
+This project did not finish opening last time.|Bu projenin açılması geçen sefer tamamlanmadı.|Este proyecto no terminó de abrirse la última vez.
+Without plugins|Pluginsiz|Sin plugins

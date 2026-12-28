@@ -302,7 +302,7 @@ impl Navigation {
         }
     }
 
-    fn answered(&mut self, tag: &'static str, answer: Answer) {
+    pub(crate) fn answered(&mut self, tag: &'static str, answer: Answer) {
         self.overlays
             .retain(|o| !matches!(o, Overlay::Message { .. }));
         self.answer = Some((tag, answer));

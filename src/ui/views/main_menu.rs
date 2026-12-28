@@ -548,7 +548,7 @@ fn plugin_folders(
         PluginAction::Forgot => false,
         PluginAction::AddFolder => {
             #[cfg(plugin_host)]
-            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+            for dir in (rfd::FileDialog::new().pick_folders()).unwrap_or_default() {
                 let dir = dir.display().to_string();
                 if !settings.plugin_folders.contains(&dir) {
                     settings.plugin_folders.push(dir);
@@ -567,7 +567,7 @@ fn library_folders(
     app: &mut AppCtx,
 ) -> Option<Nav> {
     use crate::ui::main_menu::library;
-    let nav = library_pick(tapped).and_then(|(pick, path)| library_picked(pick, path, app));
+    let nav = library_pick(tapped).and_then(|(pick, paths)| library_picked(pick, paths, app));
     library::set_library_folders(app.files.user_dir(), &app.settings.all_library_folders());
     nav
 }
@@ -577,7 +577,10 @@ fn library_folders(
 #[cfg(target_os = "android")]
 fn library_pick(
     tapped: Option<crate::ui::settings_tab::LibraryPick>,
-) -> Option<(crate::ui::settings_tab::LibraryPick, Result<String, String>)> {
+) -> Option<(
+    crate::ui::settings_tab::LibraryPick,
+    Result<Vec<String>, String>,
+)> {
     use crate::ui::settings_tab::LibraryPick;
     static ASKED: std::sync::Mutex<LibraryPick> = std::sync::Mutex::new(LibraryPick::Library);
     let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
@@ -592,24 +595,35 @@ fn library_pick(
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
 fn library_pick(
     tapped: Option<crate::ui::settings_tab::LibraryPick>,
-) -> Option<(crate::ui::settings_tab::LibraryPick, Result<String, String>)> {
+) -> Option<(
+    crate::ui::settings_tab::LibraryPick,
+    Result<Vec<String>, String>,
+)> {
     let pick = tapped?;
-    let dir = rfd::FileDialog::new().pick_folder()?;
-    Some((pick, Ok(dir.display().to_string())))
+    let dialog = rfd::FileDialog::new();
+    let dirs = match pick {
+        crate::ui::settings_tab::LibraryPick::SoundFonts => vec![dialog.pick_folder()?],
+        crate::ui::settings_tab::LibraryPick::Library => dialog.pick_folders()?,
+    };
+    let dirs = dirs.iter().map(|dir| dir.display().to_string()).collect();
+    Some((pick, Ok(dirs)))
 }
 
 #[cfg(any(target_arch = "wasm32", target_os = "ios"))]
 fn library_pick(
     _tapped: Option<crate::ui::settings_tab::LibraryPick>,
-) -> Option<(crate::ui::settings_tab::LibraryPick, Result<String, String>)> {
+) -> Option<(
+    crate::ui::settings_tab::LibraryPick,
+    Result<Vec<String>, String>,
+)> {
     None
 }
 
-/// The folder picked for `pick` joins the settings, unless it is the user folder, in it or holding it; a message says
-/// what is in it that WL Studio plays, or why it was not taken.
+/// The folders picked for `pick` join the settings (WL Studio: any number at once), but the user folder, one in it or one
+/// holding it; a message says what is in them that WL Studio plays, or why one was not taken.
 fn library_picked(
     pick: crate::ui::settings_tab::LibraryPick,
-    path: Result<String, String>,
+    paths: Result<Vec<String>, String>,
     app: &mut AppCtx,
 ) -> Option<Nav> {
     use crate::ui::main_menu::library::{library_roots, playable};
@@ -622,25 +636,34 @@ fn library_picked(
             extra: None,
         }))
     };
-    let path = match path {
-        Ok(path) => path,
+    let paths = match paths {
+        Ok(paths) => paths,
         Err(err) => return message(vec![err]),
     };
-    if library_roots(app.files.user_dir(), std::slice::from_ref(&path)).is_empty() {
-        return message(vec![format!(
-            "{path} is {}'s own folder, or holds it.",
-            crate::APP_NAME
-        )]);
+    let own =
+        |path: &String| library_roots(app.files.user_dir(), std::slice::from_ref(path)).is_empty();
+    let (refused, added): (Vec<String>, Vec<String>) = paths.into_iter().partition(own);
+    let mut lines: Vec<String> = (refused.iter())
+        .map(|path| format!("{path} is {}'s own folder, or holds it.", crate::APP_NAME))
+        .collect();
+    if added.is_empty() {
+        return Some(lines).filter(|l| !l.is_empty()).and_then(message);
     }
-    let found = playable(std::path::Path::new(&path));
-    match pick {
-        LibraryPick::SoundFonts => app.settings.soundfont_folder.clone_from(&path),
-        LibraryPick::Library if !app.settings.library_folders.contains(&path) => {
-            app.settings.library_folders.push(path.clone());
+    let mut found = crate::ui::main_menu::library::Playable::default();
+    for path in &added {
+        found.add(&playable(std::path::Path::new(path)));
+        match pick {
+            LibraryPick::SoundFonts => app.settings.soundfont_folder.clone_from(path),
+            LibraryPick::Library if !app.settings.library_folders.contains(path) => {
+                app.settings.library_folders.push(path.clone());
+            }
+            LibraryPick::Library => {}
         }
-        LibraryPick::Library => {}
     }
-    let mut lines = vec![format!("Added: {path}")];
+    lines.extend(added.iter().take(5).map(|path| format!("Added: {path}")));
+    if added.len() > 5 {
+        lines.push(format!("and {} more", added.len() - 5));
+    }
     match (pick, found.soundfonts, found.all()) {
         (_, _, 0) => lines.push("No file WL Studio plays is in it yet.".into()),
         (LibraryPick::SoundFonts, 0, _) => lines.push("No .sf2 or .sfz file is in it yet.".into()),

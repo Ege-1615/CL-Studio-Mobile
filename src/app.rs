@@ -141,6 +141,13 @@ fn audio_gesture(input: &egui::InputState, on_release: bool) -> bool {
     }
 }
 
+/// The song a start opens again ([`HoneydewApp::restore_last_song`]).
+enum LastSong {
+    /// The recent state, its changes unsaved.
+    Unsaved(Vec<u8>),
+    File(std::path::PathBuf),
+}
+
 /// The share of its time one core may take for the sound before the racks share the others.
 const CROWDED: f32 = 0.6;
 
@@ -158,6 +165,12 @@ pub struct HoneydewApp {
     settings_unflushed: bool,
     /// WL Studio: the project took more of one core than [`CROWDED`]: the racks share the others until the app closes.
     crowded: bool,
+    /// The song just opened still starts its plugins (`app/plugins.rs`).
+    plugins_loading: bool,
+    /// The last song, whose opening did not end last time: whether to open it is asked (`app/plugins.rs`).
+    unfinished: Option<LastSong>,
+    /// The next song opened starts without its plugins.
+    skip_plugins: bool,
     /// After a failed flush: the time (`egui::InputState::time`) to try again at, a second later.
     settings_retry_at: Option<f64>,
     /// Where the settings are kept (`settings::storage`); `None` keeps them for the session only.
@@ -322,6 +335,9 @@ impl Default for HoneydewApp {
             settings_saved: Settings::default(),
             settings_unflushed: false,
             crowded: false,
+            plugins_loading: false,
+            unfinished: None,
+            skip_plugins: false,
             settings_retry_at: None,
             storage: None,
             theme: theme_by_id(Settings::default().theme),
@@ -554,8 +570,11 @@ impl HoneydewApp {
         let screen = |o: &Overlay| matches!(o, Overlay::Busy { title } if title == Self::STARTING);
         self.nav.overlays.retain(|o| !screen(o));
         self.whats_new_at_start(fresh);
+        // One question at a time.
         #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
-        self.sounds_at_start();
+        if self.unfinished.is_none() {
+            self.sounds_at_start();
+        }
         #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
         self.updates_at_start();
     }
@@ -568,13 +587,21 @@ impl HoneydewApp {
     fn restore_last_song(&mut self, ctx: &egui::Context) {
         let path = std::path::PathBuf::from(&self.settings.last_song);
         let interrupted = std::mem::take(&mut self.settings.interrupted_loading);
-        let unsaved = self.files.unsaved_recent();
-        if interrupted
-            || unsaved.is_none()
-                && (path.as_os_str().is_empty() || !self.files.library.exists(&path))
-        {
+        let last = match self.files.unsaved_recent() {
+            Some(state) => LastSong::Unsaved(state),
+            None if path.as_os_str().is_empty() || !self.files.library.exists(&path) => return,
+            None => LastSong::File(path),
+        };
+        if interrupted {
+            // WL Studio: it is asked for, and not lost, where it was left out without a word before.
+            self.ask_unfinished(last);
             return;
         }
+        self.reopen(ctx, last);
+    }
+
+    /// Opens `last`, the song file or the state left unsaved.
+    fn reopen(&mut self, ctx: &egui::Context, last: LastSong) {
         self.settings.interrupted_loading = true;
         if let Some(storage) = self.storage.as_deref_mut() {
             self.settings.save(storage);
@@ -582,15 +609,17 @@ impl HoneydewApp {
         }
         // As stored: the first frame's end stores the flag cleared.
         self.settings_saved = self.settings.clone();
-        let song = match unsaved {
-            Some(state) => self.files.restore_recent(&state),
-            None => self.files.replace(Replace::Open(path)),
+        let song = match last {
+            LastSong::Unsaved(state) => self.files.restore_recent(&state),
+            LastSong::File(path) => self.files.replace(Replace::Open(path)),
         };
         if let Some(song) = song {
             self.song = song;
             self.song_replaced(ctx);
         }
-        self.settings.interrupted_loading = false;
+        // Its plugins start after this ([`Self::plugins_load`]), which clears it.
+        crate::plugins::sync(&self.song);
+        self.settings.interrupted_loading = crate::plugins::loading().is_some();
     }
 
     /// Applies and keeps what the frame changed in the settings: the theme and the metronome level at once (the UI
@@ -785,6 +814,7 @@ impl HoneydewApp {
             }
             SongEdit::Restored => self.restore_version(tick),
             SongEdit::Replaced => {
+                crate::plugins::begin_load(std::mem::take(&mut self.skip_plugins));
                 // A new song counts from its own first action, and no slider drag of the old one goes on.
                 (self.last_action, self.row_drag) = (None, false);
                 // Its view zooms per U, for its history and engine too.
@@ -3095,6 +3125,7 @@ impl HoneydewApp {
         self.updates(ctx);
         self.burn_notes(ctx, tick);
         self.start_up(ctx);
+        self.plugins_load(ctx, &metrics, tick);
         self.bundle_wait(ctx, tick);
         self.file_drop(ctx, &metrics, tick);
         self.quit(ctx);

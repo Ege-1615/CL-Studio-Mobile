@@ -659,6 +659,15 @@ impl Playable {
     pub fn all(self) -> usize {
         self.samples + self.soundfonts + self.programs
     }
+
+    /// Another folder's counts with these.
+    pub fn add(&mut self, other: &Self) {
+        self.samples += other.samples;
+        self.soundfonts += other.soundfonts;
+        self.programs += other.programs;
+        self.plugins += other.plugins;
+        self.kontakt += other.kontakt;
+    }
 }
 
 /// Counts what is in `folder` ([`Playable`]), looking at 20 000 entries at most.

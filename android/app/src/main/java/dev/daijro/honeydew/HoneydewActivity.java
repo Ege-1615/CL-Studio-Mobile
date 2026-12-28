@@ -475,8 +475,32 @@ public final class HoneydewActivity extends NativeActivity {
                 .setNegativeButton(android.R.string.cancel, null);
         if (here != null) {
             dialog.setPositiveButton("Use this folder", (d, i) -> onLibraryFolderPicked(here.getPath(), null));
+            ArrayList<File> inside = new ArrayList<>(rows);
+            if (!names.isEmpty() && names.get(0).equals("..")) inside.remove(0);
+            if (inside.size() > 1) dialog.setNeutralButton("Select several", (d, i) -> chooseSeveral(here, inside));
         }
         dialog.show();
+    }
+
+    // Any number of the folders `inside` `dir`, each with a box to tick; back goes to `dir`.
+    private void chooseSeveral(File dir, ArrayList<File> inside) {
+        String[] names = new String[inside.size()];
+        for (int i = 0; i < names.length; i++) names[i] = inside.get(i).getName();
+        boolean[] ticked = new boolean[names.length];
+        new AlertDialog.Builder(this)
+                .setTitle(dir.getPath())
+                .setMultiChoiceItems(names, ticked, (d, i, on) -> ticked[i] = on)
+                .setNegativeButton(android.R.string.cancel, (d, i) -> chooseFolder(dir))
+                .setPositiveButton("Add", (d, i) -> {
+                    StringBuilder paths = new StringBuilder();
+                    for (int n = 0; n < ticked.length; n++) {
+                        if (!ticked[n]) continue;
+                        if (paths.length() > 0) paths.append('\0');
+                        paths.append(inside.get(n).getPath());
+                    }
+                    if (paths.length() > 0) onLibraryFolderPicked(paths.toString(), null);
+                })
+                .show();
     }
 
     // Back from a system screen the app opened: goes on with what waited for its answer.

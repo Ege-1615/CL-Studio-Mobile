@@ -62,3 +62,41 @@ fn a_start_opens_its_last_song_behind_a_loading_screen() {
     assert_eq!(rig.app.song.title, "Beat");
     assert!(!rig.overlays().contains(&screen));
 }
+
+/// WL Studio: a song whose opening never ended froze every start or was left out without a word. It is asked about, and
+/// changes that are nowhere else are kept where it is not opened.
+#[test]
+fn a_song_that_did_not_finish_opening_is_asked_about_and_kept() {
+    use crate::ui::views::Answer;
+    let user = Temp::new("unfinished-song");
+    let songs = user.0.join(SONGS_FOLDER);
+    let project = synthetic_file(1, FORMAT_VERSION, "");
+    let state = [b"HDRS11/nowhere/Beat.flm\0", &project[..]].concat();
+    let ask = || {
+        put(&user.0.join("recent.state"), &state);
+        let mut rig = Rig::new();
+        rig.app = start(&Spy::default(), &user.0);
+        rig.app.settings.interrupted_loading = true;
+        rig.app.begin_start(false);
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        assert_ne!(rig.app.song.title, "Beat");
+        assert!(
+            matches!(&rig.overlays()[..], [Overlay::Message { lines, .. }] if lines[0] == "Beat")
+        );
+        rig
+    };
+    let mut rig = ask();
+    rig.app.nav.answered("unfinished song", Answer::Extra);
+    rig.frame(vec![]);
+    assert_eq!(rig.app.song.title, "Beat");
+    assert!(rig.app.files.modified(), "its changes are still unsaved");
+    let mut rig = ask();
+    rig.app.nav.answered("unfinished song", Answer::No);
+    rig.frame(vec![]);
+    assert_ne!(rig.app.song.title, "Beat");
+    assert_eq!(
+        std::fs::read(songs.join("Beat (recovered).flm")).unwrap(),
+        project
+    );
+}

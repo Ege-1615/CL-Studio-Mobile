@@ -199,7 +199,7 @@ enum Kind {
     PluginScan,
     /// What `Install` takes (the label), or that a setup unpacks, and `Install` (WL Studio).
     InstallPlugin,
-    /// `Forget my plugin folders`: a full-width light button, enabled while there are some.
+    /// `Remove a plugin folder` (WL Studio): a full-width light button, enabled while there are some, opening their list.
     ForgetPluginFolders,
     /// `Theme creator`: the label and an `Edit` button, which opens the theme creator ([`SettingsTab::take_creator`]).
     ThemeCreator,
@@ -235,7 +235,7 @@ const PLUGIN_ROWS: [Row; 4] = [
     row("Plugins (VST3, VST2, CLAP):", Kind::Header),
     row("Plugin folders", Kind::PluginFolders),
     row("Plugins", Kind::PluginScan),
-    row("Forget my plugin folders", Kind::ForgetPluginFolders),
+    row("Remove a plugin folder", Kind::ForgetPluginFolders),
 ];
 
 /// `Download Plugin` (WL Studio), before the plugin rows, where the app has a disk ([`SettingsTab::install`]).
@@ -263,6 +263,9 @@ pub enum LibraryPick {
     /// The SoundFont folder.
     SoundFonts,
 }
+/// The note above the plugin folders' list, which `Remove a plugin folder` opens.
+const REMOVE_PLUGIN_FOLDER: &str = "The folder to remove. Nothing in it is deleted.";
+
 /// The note above the library folders' list, which `Remove a library folder` opens.
 const REMOVE_LIBRARY_FOLDER: &str = "Remove from the library";
 
@@ -434,6 +437,8 @@ enum Menu {
     ThemeConfirm,
     /// The library folders, each carrying its index: a pick removes it.
     LibraryFolders,
+    /// `Remove a plugin folder`'s list: each folder, carrying its index.
+    PluginFolders,
 }
 
 /// The confirm's question, and the values its `Yes` and `No` items return.
@@ -1311,8 +1316,7 @@ impl SettingsTab {
                 let rect = Rect::from_center_size(r.center(), vec2(r.width(), m.u(BUTTON_H)));
                 let some = !s.plugin_folders.is_empty();
                 if light_button(ui, rect, row.label, some) && some {
-                    s.plugin_folders.clear();
-                    self.plugin_action = Some(PluginAction::Forgot);
+                    self.menu = Some((Menu::PluginFolders, rect.center()));
                 }
             }
             Kind::ContentFolder | Kind::UserFolder => {
@@ -1411,6 +1415,10 @@ impl SettingsTab {
             }
             (Menu::LibraryFolders, Some(index)) if index < s.library_folders.len() => {
                 s.library_folders.remove(index);
+            }
+            (Menu::PluginFolders, Some(index)) if index < s.plugin_folders.len() => {
+                s.plugin_folders.remove(index);
+                self.plugin_action = Some(PluginAction::Forgot);
             }
             // What the first run did stays done: the demos are not written over the user's copies at the next start,
             // and What's New does not show again.
@@ -1607,6 +1615,13 @@ fn popup_items(
             let folders = s.library_folders.iter().enumerate();
             let items = folders.map(|(i, f)| PopupItem::new(i, 0, i + 1, f.clone()));
             return std::iter::once(PopupItem::header(0, 0, REMOVE_LIBRARY_FOLDER))
+                .chain(items)
+                .collect();
+        }
+        Menu::PluginFolders => {
+            let folders = s.plugin_folders.iter().enumerate();
+            let items = folders.map(|(i, f)| PopupItem::new(i, 0, i + 1, f.clone()));
+            return std::iter::once(PopupItem::header(0, 0, REMOVE_PLUGIN_FOLDER))
                 .chain(items)
                 .collect();
         }

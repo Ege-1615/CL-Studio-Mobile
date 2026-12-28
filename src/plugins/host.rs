@@ -107,6 +107,23 @@ impl Drop for Hosted {
     }
 }
 
+/// The start of a song's third-party plugins, one a frame: a big one takes seconds, and a song with many froze the app's
+/// window until the last was in.
+#[derive(Default)]
+struct Load {
+    /// Until each is in.
+    on: bool,
+    /// The song's plugins were counted ([`sync`]).
+    synced: bool,
+    /// None starts any more: the user had enough, or asked for the song without them.
+    skip: bool,
+    /// One may start, now that the screen names it.
+    turn: bool,
+    /// Those still to start, in the song's order, and how many there were at first.
+    waiting: Vec<String>,
+    all: usize,
+}
+
 #[derive(Default)]
 struct Host {
     entries: Vec<Entry>,
@@ -120,6 +137,8 @@ struct Host {
     /// Modules whose plugin is missing or did not start, and why; tried again after a song load or a rescan.
     failed: HashMap<(i32, i32), String>,
     notices: BTreeSet<String>,
+    /// A song's plugins start one a frame ([`begin_load`], WL Studio).
+    load: Load,
     /// The slide range the user gave each plugin, by `format:id` ([`super::SLIDE_RANGES`]).
     slides: BTreeMap<String, u8>,
     slides_changed: bool,
@@ -258,6 +277,11 @@ pub fn poll_scan() -> bool {
                 host.scan = None;
                 host.set_cache(cache);
                 host.failed.clear();
+                // What was missing and is found now starts as a song's does.
+                host.load = Load {
+                    on: true,
+                    ..Load::default()
+                };
                 if let Some((folders, all, scanner)) = host.queued.take() {
                     // Not through `rescan`, which takes the host again.
                     start_scan(host, folders, all, scanner);
@@ -642,6 +666,8 @@ fn song_values(module: &ModuleInstance, ids: &[u32]) -> Vec<f32> {
 pub fn sync(song: &Song) {
     with(|host| {
         let mut seen = Vec::new();
+        host.load.waiting.clear();
+        host.load.synced = true;
         for channel in &song.channels {
             let channel_id = channel.id;
             for module in channel.rack.modules.iter().filter(|m| is_plugin(m.type_id)) {
@@ -656,6 +682,23 @@ pub fn sync(song: &Song) {
                 }
                 if host.failed.contains_key(&key) || module.file.plugin.is_none() {
                     continue;
+                }
+                let plugin = module.file.plugin.as_deref();
+                let stepped = plugin
+                    .filter(|p| host.load.on && builtin::of(p).is_none() && host.find(p).is_some());
+                if let Some(plugin) = stepped {
+                    if host.load.skip {
+                        let why = format!(
+                            "{} was not loaded: open the project again to load it.",
+                            plugin.name
+                        );
+                        host.failed.insert(key, why);
+                        continue;
+                    }
+                    if !std::mem::take(&mut host.load.turn) {
+                        host.load.waiting.push(plugin.name.clone());
+                        continue;
+                    }
                 }
                 match host.revive(module) {
                     Ok(hosted) => {
@@ -680,6 +723,43 @@ pub fn sync(song: &Song) {
             host.parked.insert(key, hosted);
         }
     });
+}
+
+/// A song was opened: its third-party plugins start one a frame ([`loading`], [`load_next`]), or, with `skip`, not at
+/// all; the song keeps their settings either way.
+pub fn begin_load(skip: bool) {
+    with(|host| {
+        host.load = Load {
+            on: true,
+            skip,
+            ..Load::default()
+        }
+    });
+}
+
+/// While a song's plugins start: how many are in, of how many, and the next one's name. `None` once all are, which ends
+/// the load.
+pub fn loading() -> Option<(usize, usize, String)> {
+    with(|host| {
+        let load = &mut host.load;
+        let Some(next) = load.waiting.first().cloned() else {
+            load.on &= !load.synced;
+            return None;
+        };
+        let left = load.waiting.len();
+        load.all = load.all.max(left);
+        Some((load.all - left, load.all, next))
+    })
+}
+
+/// The next [`sync`] may start the plugin [`loading`] named.
+pub fn load_next() {
+    with(|host| host.load.turn = true);
+}
+
+/// The plugins not started yet stay out until the song is opened again.
+pub fn skip_loading() {
+    with(|host| host.load.skip = true);
 }
 
 /// Brings plugin modules whose params are not their running plugin's list in line with it: a module an import made
