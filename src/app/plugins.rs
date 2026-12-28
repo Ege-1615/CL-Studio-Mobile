@@ -320,13 +320,18 @@ impl HoneydewApp {
                 "{} in it. Once scanned, find the plugin under Add module.",
                 count(found, "plugin file")
             ));
-            lines.push(
-                "If it doesn't show or asks for a licence, run its setup in Windows, then Rescan."
-                    .into(),
-            );
+            #[cfg(bridged)]
+            let hint = match plugins::bridge::installed() {
+                true => "If it doesn't show, it does not run on a phone.",
+                false => "Download the Windows plugin support in SETTINGS first: it runs them.",
+            };
+            #[cfg(not(bridged))]
+            let hint =
+                "If it doesn't show or asks for a licence, run its setup in Windows, then Rescan.";
+            lines.push(hint.into());
         } else if found > 0 {
             lines.push(
-                "It is a Windows plugin: phones can't run those. It plays in WL Studio on Windows."
+                "It is a Windows plugin: this phone can't run it. It plays in WL Studio on Windows."
                     .into(),
             );
         }

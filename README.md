@@ -50,13 +50,18 @@ FL Studio Mobile demo projects, opened as `.flm` files.
 | **Windows**, no installation | `WL-Studio-<version>-Windows.zip` | Extract it and run `WL Studio.exe` |
 
 The installer isn't signed, so Windows SmartScreen may ask first. WL Studio offers to download its sound library (about
-740 MB) once. Later versions show up under Main menu > UPDATES. Windows VST2 and VST3 plugins work in the Windows
-version only: Android can't run them.
+740 MB) once. Later versions show up under Main menu > UPDATES. Windows VST3, VST2 and CLAP plugins work in the
+Windows version, and since 0.6.13, as an experiment, on 64-bit Android phones.
 
 ## New in WL Studio
 
 <p align="center"><img src="assets/screenshots/wl-studio-pc.webp" width="100%" alt="The PC interface: toolbar, browser, playlist, and the piano roll, the mixer and the Channel Rack in windows"></p>
 
+- **Windows plugins on the phone (experimental):** on a 64-bit Android phone, Main menu > SETTINGS > `Windows plugin
+  support` > `Download` fetches Wine and Box64 once, and `Plugin folders` > `Add folder` picks the folders of your
+  64-bit `.vst3`, `.dll` (VST2) and `.clap` files. They are then listed under `Add module`, on songs, in FLPs and with
+  slide notes. Their own windows do not open: every control is on the plugin's card. Heavy plugins need a fast phone, some
+  will not start, and ones with a copy protection seldom do. See [tools/wine](tools/wine/README.md).
 - **FLP import with FL's own plugins:** the SoundFont Player opens as the SoundFont Player, Slicex and Fruity Slicer keep
   their loop and slices, DirectWave, FPC and Sytrus play their own sounds, and over 30 mixer effects keep their settings.
   One whose settings can't be read is added switched off, never as a distortion you did not ask for. On Windows, FL
@@ -82,8 +87,8 @@ version only: Android can't run them.
 - **Slides in plugins:** slide notes glide in VST3, VST2 and CLAP instruments. The plugin card's `Slide` button sets the range:
   give the plugin the same pitch bend range for glides without a break.
 - **Download Plugin:** Main menu > SETTINGS > `Download Plugin` > `Install` unpacks a plugin's setup (Inno Setup, NSIS, `.msi`,
-  `.zip`, `.7z`) into the user folder's `Plugins`. On Windows its plugins are then listed. A phone can't run them, but the
-  sounds, presets and MIDI files in the setup can be imported. A setup that can't be unpacked can be run from there on Windows.
+  `.zip`, `.7z`) into the user folder's `Plugins`. Its plugins are then listed, on a phone with the Windows plugin
+  support. On other phones the sounds, presets and MIDI files in the setup can be imported. A setup that can't be unpacked can be run from there on Windows.
 
 ---
 
@@ -108,7 +113,8 @@ On the desktop and Android, SONGS → Import → Import folder copies a whole fo
 
 ## Plugins
 
-The desktop app can use VST3, VST2 and CLAP plugins as instruments and effects.
+The desktop app can use VST3, VST2 and CLAP plugins as instruments and effects. So can 64-bit Android phones, with
+Windows plugins and without their windows (see [New in WL Studio](#new-in-wl-studio)).
 
 <p align="center"><img src="assets/screenshots/12-plugins.webp" width="100%" alt="Dragonfly Hall Reverb's own window over Honeydew, with Surge XT and Dragonfly Hall Reverb loaded as plugin modules in the rack"></p>
 
