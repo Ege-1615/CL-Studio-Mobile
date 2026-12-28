@@ -63,11 +63,11 @@ public final class HoneydewActivity extends NativeActivity {
     private static native void onLeaving();
     private static native void onBack();
     private static native void onLibraryFolderPicked(String path, String error);
+    private static native void onInstall(String error);
 
     private static final int OPEN_DOCUMENT = 1;
     private static final int OPEN_FOLDER = 2;
     private static final int RECORD_AUDIO = 3;
-    private static final int LIBRARY_FOLDER = 4;
     private static final int READ_STORAGE = 5;
     private long openLimit;
     private AudioFocusRequest focus;
@@ -222,6 +222,11 @@ public final class HoneydewActivity extends NativeActivity {
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         if (request != RECORD_AUDIO) {
             super.onRequestPermissionsResult(request, permissions, results);
+            if (request == READ_STORAGE && chooseWhenBack) {
+                chooseWhenBack = false;
+                if (allFiles()) chooseFolder(null);
+                else onLibraryFolderPicked(null, "WL Studio may not read the phone's files yet. Allow it in Android's settings.");
+            }
             return;
         }
         onMic(results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED);
@@ -407,29 +412,86 @@ public final class HoneydewActivity extends NativeActivity {
         });
     }
 
-    // SETTINGS `Add folder` (#144): the system folder picker; the folder's path on the phone goes back to Rust.
+    // SETTINGS `Add folder` (#144): the folder's path on the phone goes back to Rust. WL Studio lists the folders in a
+    // dialog of its own: the system's picker refuses Download, the storage's root and more ("Can't use this folder").
+    // Without access to the files, Android's question for it comes first and the dialog once the user is back.
+    private boolean chooseWhenBack;
+
     public void openLibraryFolder() {
         runOnUiThread(() -> {
-            try {
-                startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), LIBRARY_FOLDER);
-            } catch (RuntimeException e) {
-                onLibraryFolderPicked(null, String.valueOf(e.getMessage()));
+            if (allFiles()) {
+                chooseFolder(null);
+            } else {
+                chooseWhenBack = true;
+                askAllFiles();
             }
         });
     }
 
-    // A picked folder's path on the phone, from its document id in the system's storage provider ("primary:Music" is
-    // the shared storage's Music, "1234-ABCD:Loops" an SD card's Loops); null for another provider's folder.
-    private static String storagePath(Uri tree) {
-        if (!"com.android.externalstorage.documents".equals(tree.getAuthority())) return null;
-        String id = DocumentsContract.getTreeDocumentId(tree);
-        int colon = id.indexOf(':');
-        if (colon < 0) return null;
-        String volume = id.substring(0, colon), rest = id.substring(colon + 1);
-        String root = volume.equals("primary")
-                ? Environment.getExternalStorageDirectory().getPath()
-                : "/storage/" + volume;
-        return rest.isEmpty() ? root : root + "/" + rest;
+    // The storages: the phone's own and each SD card or USB stick.
+    private ArrayList<File> storages() {
+        ArrayList<File> roots = new ArrayList<>();
+        roots.add(Environment.getExternalStorageDirectory());
+        for (File own : getExternalFilesDirs(null)) {
+            int at = own == null ? -1 : own.getPath().indexOf("/Android/");
+            if (at <= 0) continue;
+            File root = new File(own.getPath().substring(0, at));
+            if (!roots.contains(root)) roots.add(root);
+        }
+        return roots;
+    }
+
+    // The folders in `dir` to go into, "Use this folder" for it; the storages for null, where there are several.
+    private void chooseFolder(File dir) {
+        if (isFinishing() || isDestroyed()) return;
+        ArrayList<File> roots = storages();
+        if (dir == null && roots.size() == 1) dir = roots.get(0);
+        ArrayList<File> rows = new ArrayList<>();
+        ArrayList<String> names = new ArrayList<>();
+        if (dir == null) {
+            for (File root : roots) {
+                rows.add(root);
+                names.add(root.equals(roots.get(0)) ? "Phone storage" : root.getName());
+            }
+        } else {
+            boolean root = roots.contains(dir);
+            if (!root || roots.size() > 1) {
+                rows.add(root ? null : dir.getParentFile());
+                names.add("..");
+            }
+            File[] inside = dir.listFiles(f -> f.isDirectory() && !f.isHidden());
+            if (inside != null) {
+                java.util.Arrays.sort(inside, (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
+                for (File f : inside) {
+                    rows.add(f);
+                    names.add(f.getName());
+                }
+            }
+        }
+        File here = dir;
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this)
+                .setTitle(here == null ? "Choose a folder" : here.getPath())
+                .setItems(names.toArray(new String[0]), (d, i) -> chooseFolder(rows.get(i)))
+                .setNegativeButton(android.R.string.cancel, null);
+        if (here != null) {
+            dialog.setPositiveButton("Use this folder", (d, i) -> onLibraryFolderPicked(here.getPath(), null));
+        }
+        dialog.show();
+    }
+
+    // Back from a system screen the app opened: goes on with what waited for its answer.
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (chooseWhenBack && allFiles()) {
+            chooseWhenBack = false;
+            chooseFolder(null);
+        }
+        if (installWhenBack != null && getPackageManager().canRequestPackageInstalls()) {
+            String name = installWhenBack;
+            installWhenBack = null;
+            startInstall(name);
+        }
     }
 
     // The picked folder's files, listed on their own thread (a big folder takes a while), go back to Rust.
@@ -607,26 +669,130 @@ public final class HoneydewActivity extends NativeActivity {
     public boolean installApk(String name) {
         if (!getPackageManager().canRequestPackageInstalls()) {
             Uri app = Uri.parse("package:" + getPackageName());
-            runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, app)));
+            // It goes on by itself once the user is back with it allowed (onResume).
+            installWhenBack = name;
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, app));
+                } catch (RuntimeException e) {
+                    startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS));
+                }
+            });
             return false;
         }
-        Intent install = new Intent(Intent.ACTION_VIEW)
+        startInstall(name);
+        return true;
+    }
+
+    private volatile String installWhenBack;
+    private static final String INSTALLED = "dev.daijro.honeydew.INSTALLED";
+    private android.content.BroadcastReceiver installs;
+
+    // WL Studio hands the APK to Android's package installer itself, which tells what comes of it (onInstall): the
+    // ACTION_VIEW the app used before says nothing when a phone refuses the file. That is still the way where a session
+    // cannot be made.
+    private void startInstall(String name) {
+        new Thread(() -> {
+            try {
+                install(new File(new File(getFilesDir(), "update"), name));
+            } catch (IOException | RuntimeException e) {
+                viewApk(name, String.valueOf(e.getMessage()));
+            }
+        }).start();
+    }
+
+    private void viewApk(String name, String why) {
+        Intent view = new Intent(Intent.ACTION_VIEW)
                 .setDataAndType(HoneydewUpdate.uri(this, name), HoneydewUpdate.APK)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        runOnUiThread(() -> startActivity(install));
-        return true;
+        runOnUiThread(() -> {
+            try {
+                startActivity(view);
+            } catch (RuntimeException e) {
+                onInstall("Android refused the update: " + why);
+            }
+        });
+    }
+
+    private void install(File apk) throws IOException {
+        android.content.pm.PackageInstaller installer = getPackageManager().getPackageInstaller();
+        for (android.content.pm.PackageInstaller.SessionInfo old : installer.getMySessions()) {
+            installer.abandonSession(old.getSessionId());
+        }
+        android.content.pm.PackageInstaller.SessionParams params = new android.content.pm.PackageInstaller.SessionParams(
+                android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        params.setAppPackageName(getPackageName());
+        params.setSize(apk.length());
+        int id = installer.createSession(params);
+        try (android.content.pm.PackageInstaller.Session session = installer.openSession(id)) {
+            try (InputStream in = new java.io.FileInputStream(apk);
+                 OutputStream out = session.openWrite("wl-studio", 0, apk.length())) {
+                copy(in, out, Long.MAX_VALUE);
+                session.fsync(out);
+            }
+            listenToInstalls();
+            Intent told = new Intent(INSTALLED).setPackage(getPackageName());
+            int flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT
+                    | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ? android.app.PendingIntent.FLAG_MUTABLE : 0);
+            session.commit(android.app.PendingIntent.getBroadcast(this, id, told, flags).getIntentSender());
+        } catch (IOException | RuntimeException e) {
+            installer.abandonSession(id);
+            throw e;
+        }
+    }
+
+    // What the installer tells: its question to show the user, or why the update is not in.
+    private synchronized void listenToInstalls() {
+        if (installs != null) return;
+        installs = new android.content.BroadcastReceiver() {
+            @Override
+            @SuppressWarnings("deprecation")
+            public void onReceive(android.content.Context context, Intent told) {
+                int status = told.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS,
+                        android.content.pm.PackageInstaller.STATUS_FAILURE);
+                if (status == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                    Intent ask = told.getParcelableExtra(Intent.EXTRA_INTENT);
+                    if (ask == null) return;
+                    try {
+                        startActivity(ask);
+                    } catch (RuntimeException e) {
+                        onInstall("Android could not open its installer: " + e.getMessage());
+                    }
+                    return;
+                }
+                if (status == android.content.pm.PackageInstaller.STATUS_SUCCESS) return;
+                String why = String.valueOf(told.getStringExtra(android.content.pm.PackageInstaller.EXTRA_STATUS_MESSAGE));
+                switch (status) {
+                    case android.content.pm.PackageInstaller.STATUS_FAILURE_ABORTED:
+                        why = "The update was cancelled.";
+                        break;
+                    case android.content.pm.PackageInstaller.STATUS_FAILURE_CONFLICT:
+                    case android.content.pm.PackageInstaller.STATUS_FAILURE_INCOMPATIBLE:
+                        why = "This phone's WL Studio was signed with another key. Keep a copy of your songs, uninstall it, then "
+                                + "install the new one from the release page. (" + why + ")";
+                        break;
+                    case android.content.pm.PackageInstaller.STATUS_FAILURE_STORAGE:
+                        why = "There is not enough free space for the update.";
+                        break;
+                    case android.content.pm.PackageInstaller.STATUS_FAILURE_BLOCKED:
+                        why = "The phone's protection (Play Protect or Auto Blocker) blocked the update. (" + why + ")";
+                        break;
+                    default:
+                        why = "Android did not install the update: " + why;
+                }
+                onInstall(why);
+            }
+        };
+        android.content.IntentFilter filter = new android.content.IntentFilter(INSTALLED);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(installs, filter, android.content.Context.RECEIVER_NOT_EXPORTED);
+        } else {
+            registerReceiver(installs, filter);
+        }
     }
 
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
-        if (request == LIBRARY_FOLDER) {
-            Uri tree = result == RESULT_OK && data != null ? data.getData() : null;
-            String path = tree == null ? null : storagePath(tree);
-            if (tree == null) onLibraryFolderPicked(null, null);
-            else if (path == null) onLibraryFolderPicked(null, "Pick a folder on the phone's storage or an SD card.");
-            else onLibraryFolderPicked(path, null);
-            return;
-        }
         if (request != OPEN_DOCUMENT && request != OPEN_FOLDER) {
             super.onActivityResult(request, result, data);
             return;
@@ -702,6 +868,7 @@ public final class HoneydewActivity extends NativeActivity {
     protected void onDestroy() {
         if (editorDialog != null) editorDialog.dismiss();
         getSystemService(AudioManager.class).unregisterAudioDeviceCallback(outputs);
+        if (installs != null) unregisterReceiver(installs);
         super.onDestroy();
         onDisplayDpi(0);
         if (quitting) System.exit(0);

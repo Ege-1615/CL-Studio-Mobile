@@ -13,6 +13,7 @@ pub mod event;
 pub mod export;
 pub mod import;
 pub mod mixer;
+pub mod natives;
 pub mod wrapper;
 
 pub use check::check_alignment;

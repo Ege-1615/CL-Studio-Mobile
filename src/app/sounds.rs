@@ -53,7 +53,7 @@ impl HoneydewApp {
             .is_some_and(|(tag, _)| tag == SOUNDS_START_TAG)
         {
             match self.nav.take_choice(SOUNDS_START_TAG) {
-                Some(Answer::Yes) => self.download_sounds(),
+                Some(Answer::Yes) => self.download_sounds_now(),
                 Some(Answer::Extra) => self.navigate(sounds_question(None)),
                 _ => {}
             }

@@ -1192,7 +1192,7 @@ pub fn instrument(
     let pedal = (module.file.plugin.as_deref()).is_none_or(|p| builtin::of(p).is_none());
     let instrument =
         PluginInstrument::new(plugin, params, rate, bar_beats as u16, max_block, pedal);
-    Some(Box::new(instrument.resting(!is_rendering())))
+    Some(Box::new(instrument.resting(!is_rendering(), !pedal)))
 }
 
 /// The engine effect for plugin module `module` on `channel`; `None` when its plugin is not running.
@@ -1205,7 +1205,8 @@ pub fn effect(
     let rate = rate as u32;
     let (plugin, params) = engine_instance(channel, module, rate)?;
     let effect = PluginEffect::new(plugin, params, rate, bar_beats as u16);
-    Some(Box::new(effect.resting(!is_rendering())))
+    let ours = (module.file.plugin.as_deref()).is_some_and(|p| builtin::of(p).is_some());
+    Some(Box::new(effect.resting(!is_rendering(), ours)))
 }
 
 #[cfg(test)]

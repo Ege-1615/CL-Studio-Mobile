@@ -110,6 +110,53 @@ fn set(job: Job) {
     *JOB.lock().unwrap_or_else(|e| e.into_inner()) = job;
 }
 
+/// The setup program last picked, where it can be run (Windows).
+static SETUP: Mutex<Option<PathBuf>> = Mutex::new(None);
+/// How the setup that [`run`] started ended, until the app takes it.
+static RAN: Mutex<Option<Result<(), String>>> = Mutex::new(None);
+
+/// The setup program last picked, if Windows can run it: some do more than copy files, and some no unpacker opens.
+pub fn runnable() -> Option<PathBuf> {
+    let setup = SETUP.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    setup.filter(|f| cfg!(windows) && ["exe", "msi"].contains(&&*ext(f)))
+}
+
+/// Runs the user's own setup program `setup` as Windows does from its folder, which asks for the administrator's leave
+/// where it needs it, on a thread of its own ([`take_ran`]).
+pub fn run(setup: PathBuf, ctx: eframe::egui::Context) {
+    std::thread::spawn(move || {
+        let ended = start(&setup)
+            .and_then(|mut child| child.wait())
+            .map(drop)
+            .map_err(|e| format!("{}: {e}", setup.display()));
+        *RAN.lock().unwrap_or_else(|e| e.into_inner()) = Some(ended);
+        ctx.request_repaint();
+    });
+}
+
+/// How the setup [`run`] started ended, once.
+pub fn take_ran() -> Option<Result<(), String>> {
+    RAN.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+/// `start /wait` opens it as Explorer would; a program started straight would fail where it needs an administrator.
+#[cfg(windows)]
+fn start(setup: &Path) -> io::Result<std::process::Child> {
+    use std::os::windows::process::CommandExt;
+    let mut cmd = std::process::Command::new("cmd");
+    // The path in the environment, delayed: nothing in its name is read as a command.
+    cmd.raw_arg(r#"/V:ON /D /C start "" /WAIT "!WL_SETUP!""#)
+        .env("WL_SETUP", setup)
+        .current_dir(setup.parent().unwrap_or(Path::new(".")))
+        .creation_flags(0x0800_0000)
+        .spawn()
+}
+
+#[cfg(not(windows))]
+fn start(_: &Path) -> io::Result<std::process::Child> {
+    Err(io::Error::other("Setups run in Windows."))
+}
+
 pub fn running() -> bool {
     matches!(*JOB.lock().unwrap_or_else(|e| e.into_inner()), Job::Running)
 }
@@ -139,6 +186,8 @@ pub fn pick(parent: PathBuf, ctx: eframe::egui::Context) {
             set(Job::None);
             return ctx.request_repaint();
         };
+        *SETUP.lock().unwrap_or_else(|e| e.into_inner()) =
+            picked.as_ref().ok().filter(|_| !copied).cloned();
         let unpacked = std::thread::Builder::new().spawn(move || {
             let name = picked.as_ref().map_or(String::new(), |p| {
                 p.file_name()

@@ -589,6 +589,18 @@ pub fn install_apk(path: &std::path::Path) -> Result<bool, String> {
     Ok(opened)
 }
 
+/// Android did not install the update handed to it ([`install_apk`]), and why.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onInstall(
+    mut env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+    error: jni::objects::JString<'_>,
+) {
+    if let Some(error) = text(&mut env, &error) {
+        crate::update::install_failed(error);
+    }
+}
+
 /// Android gives each install an absolute, private data directory; no storage permission is needed.
 pub fn data_dir() -> Option<PathBuf> {
     ACTIVITY

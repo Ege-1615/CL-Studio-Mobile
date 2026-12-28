@@ -24,6 +24,28 @@ pub fn relink(song: &mut Song, map: &mut dyn FnMut(&str) -> Option<String>) {
     }
 }
 
+/// [`relink`] for the plugin in module `instance_id` of `channel` alone.
+pub fn relink_module(
+    channel: &mut crate::song::Channel,
+    instance_id: i32,
+    map: &mut dyn FnMut(&str) -> Option<String>,
+) {
+    let plugin = (channel.rack.get_mut(instance_id)).and_then(|m| m.file.plugin.as_deref_mut());
+    if let Some(plugin) = plugin {
+        relink_one(plugin, map);
+    }
+}
+
+/// How many files `plugin`, a built-in one, opens.
+pub fn count(plugin: &PluginRef) -> usize {
+    let mut count = 0;
+    relink_one(&mut plugin.clone(), &mut |_| {
+        count += 1;
+        None
+    });
+    count
+}
+
 fn relink_one(plugin: &mut PluginRef, map: &mut dyn FnMut(&str) -> Option<String>) -> Option<()> {
     let id = builtin::of(plugin)?.clap_id();
     // As `os_hostlink::state::json` tells the length from the JSON.
@@ -36,7 +58,10 @@ fn relink_one(plugin: &mut PluginRef, map: &mut dyn FnMut(&str) -> Option<String
     let read = |field: &Value| serde_json::from_str::<Value>(field.as_str()?).ok();
     let mut moved = |path: &str| (!path.is_empty()).then(|| map(path)).flatten();
     let mut changed = false;
-    if let Some(Value::String(given)) = fields.get(SAMPLE).and_then(read) {
+    // A slicer read from an FL Studio project has its sample's path in FL's state alone.
+    let given = fields.get(SAMPLE).and_then(read);
+    let given = given.or_else(|| (id == SLICER).then(|| Value::String(String::new())));
+    if let Some(Value::String(given)) = given {
         let stored = || {
             let raw = lemon_slicer::params::fl_from_plugin_state(&plugin.state)?;
             Some(lemon_slicer::state::State::parse(&raw)?.path())

@@ -93,7 +93,8 @@ pub(crate) fn in_library(path: &ContentPath) -> Option<&Path> {
         relative,
     } = path
     else {
-        return None;
+        // WL Studio: a file in a library folder, by its own path.
+        return super::content::library_file(path);
     };
     let relative = Path::new(relative);
     ProjectFiles::stays_inside(relative).then_some(relative)

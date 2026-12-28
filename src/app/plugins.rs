@@ -16,6 +16,9 @@ use crate::ui::views::{Nav, Overlay, SongEdit};
 
 /// The message tag of the plugins' notices.
 const NOTICE_TAG: &str = "plugin notice";
+/// The message that offers to run the setup picked (WL Studio).
+#[cfg(not(target_arch = "wasm32"))]
+const SETUP_TAG: &str = "plugin setup";
 
 impl HoneydewApp {
     /// At the start: the cached scan, and a background scan of new and changed plugin files.
@@ -83,16 +86,47 @@ impl HoneydewApp {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some((name, result)) = plugins::unpack::take() {
             let lines = self.plugin_unpacked(&name, result);
+            // On Windows the setup itself can always be run instead.
+            let run = plugins::unpack::runnable().is_some();
+            self.navigate(Nav::Open(Overlay::Message {
+                tag: if run { SETUP_TAG } else { NOTICE_TAG },
+                lines,
+                confirm: run.then(|| ("Run the setup".into(), "OK".into())),
+                extra: None,
+            }));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.nav.take_answer(SETUP_TAG) == Some(true)
+            && let Some(setup) = plugins::unpack::runnable()
+        {
+            plugins::unpack::run(setup, ctx.clone());
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(ran) = plugins::unpack::take_ran() {
+            let line = match ran {
+                Ok(()) => "The setup has ended: scanning for new plugins.".to_owned(),
+                Err(err) => err,
+            };
+            plugins::rescan_folders(&self.settings.plugin_folders, false);
             self.navigate(Nav::Open(Overlay::Message {
                 tag: NOTICE_TAG,
-                lines,
+                lines: vec![line],
                 confirm: None,
                 extra: None,
             }));
         }
         let message = |o: &Overlay| matches!(o, Overlay::Message { .. });
         if !self.nav.overlays.iter().any(message) {
-            let lines = plugins::take_notices();
+            let mut lines = plugins::take_notices();
+            let left_out = crate::audio_engine::heal::take_left_out();
+            if !left_out.is_empty() {
+                lines.push("Some of this project can't play here and stays silent:".into());
+                let more = left_out.len().saturating_sub(8);
+                lines.extend(left_out.into_iter().take(8));
+                if more > 0 {
+                    lines.push(format!("and {more} more"));
+                }
+            }
             if !lines.is_empty() {
                 self.navigate(Nav::Open(Overlay::Message {
                     tag: NOTICE_TAG,
@@ -123,6 +157,15 @@ impl HoneydewApp {
         let unpacked = match result {
             Ok(unpacked) => unpacked,
             Err(err) if name.is_empty() => return vec![err],
+            Err(err) if plugins::unpack::runnable().is_some() => {
+                let run = "Run the setup instead: WL Studio finds its plugins once it has ended.";
+                return vec![name.to_owned(), err, run.into()];
+            }
+            Err(err) if !cfg!(plugin_host) => {
+                let hint = "Phones can't run a setup: unpack it on a PC and add its sounds with a \
+                            library folder.";
+                return vec![name.to_owned(), err, hint.into()];
+            }
             Err(err) => return vec![name.to_owned(), err],
         };
         let (files, found) = (&unpacked.files, plugins::unpack::plugins(&unpacked.files));

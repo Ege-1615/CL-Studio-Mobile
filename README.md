@@ -57,6 +57,13 @@ version only: Android can't run them.
 
 <p align="center"><img src="assets/screenshots/wl-studio-pc.webp" width="100%" alt="The PC interface: toolbar, browser, playlist, and the piano roll, the mixer and the Channel Rack in windows"></p>
 
+- **FLP import with FL's own plugins:** the SoundFont Player opens as the SoundFont Player, Slicex and Fruity Slicer keep
+  their loop and slices, DirectWave, FPC and Sytrus play their own sounds, and over 30 mixer effects keep their settings.
+  One whose settings can't be read is added switched off, never as a distortion you did not ask for. On Windows, FL
+  Studio's own samples are found where it is installed.
+- **FL Studio's samples play:** the Ogg-compressed WAVs that FL Studio and its `.dwp` programs use open everywhere.
+- **SoundFont folder and library folders:** SETTINGS picks a SoundFont folder and any number of library folders, on Windows
+  and Android.
 - **Time stretch:** tap an audio clip, `More...` > `Time stretch...`: its length by percent, half, double or to a number of
   bars, and its pitch, each without the other.
 - **Two interfaces:** Main menu > SETTINGS > `Interface:` picks `Mobile` (the one so far, unchanged) or `PC`: a toolbar with
@@ -73,7 +80,7 @@ version only: Android can't run them.
   give the plugin the same pitch bend range for glides without a break.
 - **Download Plugin:** Main menu > SETTINGS > `Download Plugin` > `Install` unpacks a plugin's setup (Inno Setup, NSIS, `.msi`,
   `.zip`, `.7z`) into the user folder's `Plugins`. On Windows its plugins are then listed. A phone can't run them, but the
-  sounds, presets and MIDI files in the setup can be imported.
+  sounds, presets and MIDI files in the setup can be imported. A setup that can't be unpacked can be run from there on Windows.
 
 ---
 
@@ -91,7 +98,7 @@ On the desktop and Android, SONGS → Import → Import folder copies a whole fo
 | Audio (WAV, FLAC, OGG, MP3) | No | Yes |
 
 - **MIDI:** each channel gets the closest bundled instrument for its General MIDI program. Channel 10 becomes a drum kit.
-- **Opening an FLP:** you get the channels, patterns, playlist, audio clips, tempo, volume and pan. 3x Osc channels keep their sound, and Fruity Reeverb 2 and Fruity Limiter become Lemon Reverb and Lemon Limiter with their settings. Missing plugins and samples play the closest bundled sound, and a summary lists what was swapped. `Locate samples...` finds missing samples in a folder you pick.
+- **Opening an FLP:** you get the channels, patterns, playlist, audio clips, tempo, volume and pan. 3x Osc channels keep their sound, and most of FL Studio's own instruments that play files and its mixer effects open as their counterparts here. Missing plugins and samples play the closest bundled sound, and a summary lists what was swapped. `Locate samples...` finds missing samples in a folder you pick.
 - **Saving an FLP:** samples are included, and each channel's effects become FL Studio's own effects on its mixer insert (Lemon Reverb and Lemon Limiter with their settings). Turn on `Include rendered audio` to also add each channel as audio, so the project sounds the same in FL Studio.
 
 ---

@@ -144,13 +144,19 @@ pub fn load_program(song: &mut Song, index: usize, program: u8, factory: &Factor
     name.to_owned()
 }
 
-/// A new `kind` module at the top of `rack`, in place of its instruments.
-pub fn instrument(rack: &mut Rack, kind: SynthKind) -> &mut ModuleInstance {
+/// Takes the instruments out of `rack`: its effects stay.
+pub fn clear_instruments(rack: &mut Rack) {
     let instruments = |m: &ModuleInstance| {
         crate::params::module_spec(m.type_id)
             .is_none_or(|s| s.role == crate::params::Role::Instrument)
     };
-    rack.modules.retain(|m| !instruments(m));
+    rack.modules
+        .retain(|m| m.type_id == crate::song::plugin::PLUGIN_EFFECT || !instruments(m));
+}
+
+/// A new `kind` module at the top of `rack`, in place of its instruments.
+pub fn instrument(rack: &mut Rack, kind: SynthKind) -> &mut ModuleInstance {
+    clear_instruments(rack);
     let id = rack.insert(0, kind.type_id());
     rack.get_mut(id).expect("just added")
 }
@@ -300,6 +306,10 @@ const WORDS: &[(&[&str], StandIn)] = &[
             "gms",
             "minisynth",
             "morphine",
+            "simsynth",
+            "sawer",
+            "3xosc",
+            "autogun",
         ],
         StandIn::Program(81),
     ),

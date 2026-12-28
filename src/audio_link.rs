@@ -95,7 +95,7 @@ impl AudioSink for AudioOutput<SongAudioEngine> {
     ) -> Result<(), String> {
         // At the project's rate (PR #87), where the device takes it; 0 follows the device.
         AudioOutput::reopen_with_mode_at(self, mode, song.sample_rate, |rate| {
-            SongAudioEngine::with_input(song, rate as f32, samples, input)
+            SongAudioEngine::playing(song, rate as f32, samples, input)
         })
         .map_err(|err| format!("{err:?}"))
     }
@@ -129,7 +129,7 @@ pub fn open_device_with_mode(
     mode: BufferMode,
 ) -> Option<Box<dyn AudioSink>> {
     match AudioOutput::start_with_mode_at(mode, song.sample_rate, |rate| {
-        SongAudioEngine::with_samples(song, rate as f32, samples)
+        SongAudioEngine::playing(song, rate as f32, samples, None)
     }) {
         Ok(output) => Some(Box::new(output)),
         Err(err) => {
@@ -891,8 +891,7 @@ impl AudioLink {
             },
             _ => edits::edit(last, song, moved),
         });
-        let built =
-            SongAudioEngine::with_input(song, rate as f32, &self.samples, self.input.as_ref());
+        let built = SongAudioEngine::playing(song, rate as f32, &self.samples, self.input.as_ref());
         if built.is_ok() {
             self.built_input.clone_from(&self.input);
         }
@@ -1256,7 +1255,7 @@ pub(crate) mod testing {
             // As the device's: a fresh engine for `song`, at the tick (the link sends Play or Stop next).
             let rate = r.sample_rate.unwrap_or(48_000) as f32;
             if let Some(tick) = r.engine.as_ref().map(|old| old.transport_tick()) {
-                let mut fresh = SongAudioEngine::with_input(song, rate, samples, input)
+                let mut fresh = SongAudioEngine::playing(song, rate, samples, input)
                     .map_err(|err| format!("{err:?}"))?;
                 fresh.seek(tick);
                 r.engine = Some(fresh);
@@ -1568,7 +1567,7 @@ mod tests {
 
     #[test]
     fn no_engine_is_built_for_a_failed_stream() {
-        // A zero tempo makes the engine build fail, which warns.
+        // WL Studio: a song the engine refuses (no tempo) still gets one of its own, so the song before stops playing.
         let song = Song {
             tempo_bpm: 0.0,
             ..Song::default()
@@ -1577,12 +1576,16 @@ mod tests {
         let mut link = started(&rec);
         let before = warnings();
         link.replace_song(&song, false, 0, &|_| None);
-        assert_eq!(warnings() - before, 1, "a running link builds and warns");
+        assert_eq!(warnings() - before, 0);
+        let sent = rec.take();
+        assert!(
+            sent.iter().any(|c| c.starts_with("ReplaceSong")),
+            "{sent:?}"
+        );
         rec.0.borrow_mut().failed = true;
         link.poll();
-        let before = warnings();
         link.replace_song(&song, false, 0, &|_| None);
-        assert_eq!(warnings() - before, 0, "a failed link built an engine");
+        assert_eq!(rec.take(), [""; 0], "a failed link built an engine");
     }
 
     #[test]

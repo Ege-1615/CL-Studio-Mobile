@@ -21,7 +21,8 @@ use super::{LOAD_FAILED, ProjectFiles, UNZIPPED_FOLDER, created_now, stand_ins, 
 #[cfg(not(target_arch = "wasm32"))]
 use super::{RECORDINGS_FOLDER, SAMPLES_FOLDER};
 use crate::flm::chunk::ContentPath;
-use crate::flp::import::{SampleRef, file_name, file_stem};
+use crate::flp::import::{NativeRef, SampleRef, file_name, file_stem};
+use crate::flp::natives::Generator;
 use crate::panels::cstm::{load_dw_program, load_dw_programs, pick_dw_program};
 use crate::sample_cache::{SampleCache, reader};
 use crate::smf::gm;
@@ -96,6 +97,10 @@ impl ProjectFiles {
                 None => missing.push(self.stand_in(&mut song, sample, dir.clone())),
             }
         }
+        let mut native = Vec::new();
+        for found in imported.natives {
+            native.extend(self.load_native(&mut song, found, path, entries, dir.as_deref()));
+        }
         load_dw_programs(&mut song, &reader(self));
         song.title = stem(path);
         song.file.meta.created = created_now();
@@ -103,6 +108,7 @@ impl ProjectFiles {
         self.saved();
         self.autosave(song.clone());
         // The missing samples first: they are what `Locate samples…` is for.
+        missing.extend(native);
         missing.extend(notices);
         self.message = stand_ins(missing);
         self.locate_asked = self.message.is_some() && !self.missing.is_empty();
@@ -217,22 +223,11 @@ impl ProjectFiles {
         if name.is_empty() {
             return None;
         }
-        let plain = stored.replace('\\', "/");
-        // FL's `%…%` variables name folders on the machine that saved it.
-        let variable = plain.starts_with('%');
-        let folder = project.parent().filter(|d| !d.as_os_str().is_empty());
         #[cfg(not(target_arch = "wasm32"))]
-        if !self.copies && !variable {
-            let exact = Path::new(&plain);
-            let relative = folder
-                .filter(|_| exact.is_relative())
-                .map(|d| d.join(exact));
-            for path in [Some(exact.to_owned()), relative].into_iter().flatten() {
-                if path.is_absolute() && path.is_file() {
-                    return read(&path);
-                }
-            }
+        if let Some(path) = self.exact_file(project, stored) {
+            return read(&path);
         }
+        let plain = stored.replace('\\', "/");
         let same = |e: &&Entry| {
             e.path.eq_ignore_ascii_case(&plain) || file_name(&e.path).eq_ignore_ascii_case(name)
         };
@@ -244,19 +239,254 @@ impl ProjectFiles {
             return self.read_user_file(&path).ok();
         }
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            let user = self.user.as_deref();
-            let places = [folder.map(Path::to_owned)]
+        return read(&self.file_named(project, name)?);
+        #[cfg(target_arch = "wasm32")]
+        None
+    }
+
+    /// The file `stored` names where it says: by its whole path, from the project's folder, or in an FL Studio installed
+    /// here (`%FLStudioFactoryData%\\…`, and an older installation's own path).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn exact_file(&self, project: &Path, stored: &str) -> Option<PathBuf> {
+        if self.copies {
+            return None;
+        }
+        let plain = stored.replace('\\', "/");
+        // FL's `%…%` variables name folders on the machine that saved it.
+        let found = (!plain.starts_with('%')).then(|| {
+            let exact = Path::new(&plain);
+            let folder = project.parent().filter(|d| !d.as_os_str().is_empty());
+            let relative = folder
+                .filter(|_| exact.is_relative())
+                .map(|d| d.join(exact));
+            [Some(exact.to_owned()), relative]
                 .into_iter()
-                .chain([SAMPLES_FOLDER, RECORDINGS_FOLDER].map(|f| user.map(|u| u.join(f))));
-            for dir in places.flatten() {
-                if let Some(path) = search(&dir, name) {
-                    return read(&path);
+                .flatten()
+                .find(|path| path.is_absolute() && path.is_file())
+        });
+        found.flatten().or_else(|| {
+            let inside = factory_path(&plain)?;
+            let mut roots = fl_studios().iter().map(|root| root.join(&inside));
+            roots.find(|path| path.is_file())
+        })
+    }
+
+    /// A file called `name` in the project's folder, the user's samples, recordings and SoundFonts, or a library folder.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn file_named(&self, project: &Path, name: &str) -> Option<PathBuf> {
+        let folder = project.parent().filter(|d| !d.as_os_str().is_empty());
+        let user = self.user.as_deref();
+        let places = [folder.map(Path::to_owned)]
+            .into_iter()
+            .chain(
+                [SAMPLES_FOLDER, RECORDINGS_FOLDER, super::SOUNDFONTS_FOLDER]
+                    .map(|f| user.map(|u| u.join(f))),
+            )
+            .flatten()
+            .chain(crate::ui::main_menu::library::library_folders());
+        places.into_iter().find_map(|dir| search(&dir, name))
+    }
+
+    /// Fills in the channel of one of FL's own plugins (WL Studio, [`crate::flp::natives`]): its files found and kept as
+    /// a Sampler's are. The summary's lines: what is missing, or the closest sound where nothing of it plays.
+    fn load_native(
+        &mut self,
+        song: &mut Song,
+        native: NativeRef,
+        project: &Path,
+        entries: Option<&[Entry]>,
+        dir: Option<&Path>,
+    ) -> Vec<String> {
+        let (index, name) = (native.channel, song.channels[native.channel].name.clone());
+        let mut lines = Vec::new();
+        let done = match native.generator {
+            Generator::Plugin(plugin) => {
+                let files = crate::plugins::files::count(&plugin);
+                let mut missing = Vec::new();
+                let rack = &mut song.channels[index].rack;
+                gm::clear_instruments(rack);
+                let id = rack.insert(0, crate::song::plugin::PLUGIN_INSTRUMENT);
+                if let Some(module) = rack.get_mut(id) {
+                    module.file.plugin = Some(plugin);
+                }
+                let mut kept: Vec<(String, Option<String>)> = Vec::new();
+                crate::plugins::files::relink_module(&mut song.channels[index], id, &mut |path| {
+                    if let Some((_, there)) = kept.iter().find(|(p, _)| p == path) {
+                        return there.clone();
+                    }
+                    let found = (self.find_sample(project, path, entries))
+                        .and_then(|data| self.keep_sample(dir?, file_name(path), &data))
+                        .map(|(_, at)| at.to_string_lossy().into_owned());
+                    if found.is_none() {
+                        missing.push(short_path(path));
+                    }
+                    kept.push((path.to_owned(), found.clone()));
+                    found
+                });
+                lines.extend(
+                    missing
+                        .iter()
+                        .take(4)
+                        .map(|m| format!("{name}: missing sample {m}")),
+                );
+                if missing.len() > 4 {
+                    lines.push(format!(
+                        "{name}: {} more missing samples",
+                        missing.len() - 4
+                    ));
+                }
+                // With none of its files it would be silent.
+                files == 0 || kept.iter().any(|(_, found)| found.is_some())
+            }
+            Generator::Loop { path, wav } => {
+                let data = wav.or_else(|| self.find_sample(project, &path, entries));
+                let file = format!("{}.wav", file_stem(&path));
+                let file = match &data {
+                    Some(d) if !d.starts_with(b"RIFF") => file_name(&path).to_owned(),
+                    _ => file,
+                };
+                let kept = data.and_then(|data| {
+                    let cues = honeydew_audio::sample::decode(&data).ok()?.meta.cues.len();
+                    Some((self.keep_sample(dir?, &file, &data)?, cues))
+                });
+                match kept {
+                    Some(((shorthand, at), cues)) => {
+                        load_loop(song, index, shorthand, &at, cues);
+                        true
+                    }
+                    None => {
+                        lines.push(format!("{name}: missing sample {}", short_path(&path)));
+                        false
+                    }
                 }
             }
+            Generator::Program(program) => {
+                let (loaded, missing) =
+                    self.load_program(song, index, &program, project, entries, dir);
+                lines.extend(
+                    missing
+                        .iter()
+                        .take(4)
+                        .map(|m| format!("{name}: missing sample {m}")),
+                );
+                loaded
+            }
+            Generator::Font { path, bank, patch } => {
+                let found = self.find_font(project, &path, entries);
+                let loaded = found.is_some_and(|(shorthand, patches)| {
+                    let at = (patches
+                        .iter()
+                        .position(|p| (p.bank, p.preset) == (bank, patch)))
+                    .or_else(|| {
+                        patches
+                            .iter()
+                            .position(|p| p.name.eq_ignore_ascii_case(&name))
+                    })
+                    .unwrap_or(0);
+                    let channel = &mut song.channels[index];
+                    channel.kind = ChannelKind::Synth(SynthKind::SoundFontPlayer);
+                    let module = gm::instrument(&mut channel.rack, SynthKind::SoundFontPlayer);
+                    let sf2d = crate::flm::sf2d::Sf2d {
+                        path: shorthand,
+                        patch: at as i32,
+                    };
+                    let blob = sf2d.write(module.file.custom_data.as_deref());
+                    module.file.custom_data = blob.ok().or(module.file.custom_data.take());
+                    true
+                });
+                if !loaded {
+                    lines.push(format!("{name}: missing SoundFont {}", short_path(&path)));
+                }
+                loaded
+            }
+        };
+        if !done {
+            let plugin = native.plugin.as_str();
+            let names = [name.as_str(), plugin];
+            let sound = gm::stand_in_notes(song, index, &names, Some(plugin), self.factory);
+            lines.push(format!("{name}: {plugin} replaced by {sound}"));
         }
-        let _ = (folder, variable);
-        None
+        lines
+    }
+
+    /// A DirectWave channel's program, kept as `<dir>/<channel>.dwp` with the files it plays beside it: whether any of
+    /// it plays, and what is missing.
+    fn load_program(
+        &mut self,
+        song: &mut Song,
+        index: usize,
+        program: &[u8],
+        project: &Path,
+        entries: Option<&[Entry]>,
+        dir: Option<&Path>,
+    ) -> (bool, Vec<String>) {
+        let mut missing = Vec::new();
+        let Some(dir) = dir else {
+            return (false, missing);
+        };
+        let clean = song.channels[index]
+            .name
+            .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "_");
+        // Beside another channel's of the name, with its own number.
+        let (file, folder) = (1..)
+            .map(|n| match n {
+                1 => clean.clone(),
+                n => format!("{clean} ({n})"),
+            })
+            .map(|name| (format!("{name}.dwp"), dir.join(name)))
+            .find(|(file, _)| self.kept_name(dir, file, program) == dir.join(file))
+            .expect("an unbounded range has a free number");
+        let held = dwp::read(program).is_some_and(|zones| zones.iter().any(|z| z.embedded()));
+        let mut found = 0;
+        for path in dwp::paths(program) {
+            let kept = (self.find_sample(project, &path, entries)).and_then(|data| {
+                let at = folder.join(file_name(&path));
+                self.write_user_file(&at, data).ok()
+            });
+            match kept {
+                Some(()) => found += 1,
+                None => missing.push(short_path(&path)),
+            }
+        }
+        if !held && found == 0 {
+            return (false, missing);
+        }
+        let Some((shorthand, kept)) = self.keep_sample(dir, &file, program) else {
+            return (false, missing);
+        };
+        let channel = &mut song.channels[index];
+        channel.kind = ChannelKind::Synth(SynthKind::DwSampler);
+        let module = gm::instrument(&mut channel.rack, SynthKind::DwSampler);
+        pick_dw_program(module, &shorthand, None);
+        self.name_module(module, &kept);
+        load_dw_program(module, &reader(self));
+        (true, missing)
+    }
+
+    /// The SoundFont `stored` names, as a song names it, and its patches: where it is when that is a folder the library
+    /// has, else kept in `My SoundFonts`.
+    fn find_font(
+        &mut self,
+        project: &Path,
+        stored: &str,
+        entries: Option<&[Entry]>,
+    ) -> Option<(ContentPath, Vec<crate::sf2::Preset>)> {
+        let name = file_name(stored);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let own = (!self.copies)
+                .then(|| self.file_named(project, name))
+                .flatten();
+            if let Some(shorthand) = own.and_then(|path| self.shorthand(&path))
+                && let Ok(patches) = self.soundfont(&shorthand)
+            {
+                return Some((shorthand, patches));
+            }
+        }
+        let data = self.find_sample(project, stored, entries)?;
+        let (shorthand, _) = self.keep_sample(&self.soundfonts_dir()?, name, &data)?;
+        let patches = self.soundfont(&shorthand).ok()?;
+        Some((shorthand, patches))
     }
 
     /// Keeps `data` as `<dir>/<name>` in the user folder: its shorthand and path, `None` when it cannot be written.
@@ -266,9 +496,35 @@ impl ProjectFiles {
         name: &str,
         data: &[u8],
     ) -> Option<(ContentPath, PathBuf)> {
-        let path = dir.join(name);
+        let path = self.kept_name(dir, name, data);
         self.write_user_file(&path, data.to_vec()).ok()?;
         Some((self.user_shorthand(&path)?, path))
+    }
+
+    /// Where a sample called `name` goes in `dir`: that name, or `name (2)`, `(3)` … where another sample is there by
+    /// it (two folders' `Kick.wav`, two projects of one name), which another song may play.
+    fn kept_name(&self, dir: &Path, name: &str, data: &[u8]) -> PathBuf {
+        let (stem, ext) = match name.rsplit_once('.') {
+            Some((stem, ext)) if !stem.is_empty() => (stem, format!(".{ext}")),
+            _ => (name, String::new()),
+        };
+        let names =
+            std::iter::once(name.to_owned()).chain((2..1000).map(|n| format!("{stem} ({n}){ext}")));
+        let mut paths = names.map(|n| dir.join(n));
+        let free = |path: &PathBuf| match self.copies {
+            true => match self.read_user_file(path) {
+                Ok(held) => held == data,
+                Err(_) => true,
+            },
+            #[cfg(not(target_arch = "wasm32"))]
+            false => match std::fs::metadata(path) {
+                Ok(m) => m.len() == data.len() as u64 && read(path).is_some_and(|h| h == data),
+                Err(_) => true,
+            },
+            #[cfg(target_arch = "wasm32")]
+            false => true,
+        };
+        paths.find(free).unwrap_or_else(|| dir.join(name))
     }
 
     /// The names of the samples the last FLP open could not find.
@@ -430,6 +686,69 @@ pub(super) fn load_sample(
     load_dw_program(module, &reader(files));
 }
 
+/// Channel `index` plays the loop `shorthand` (its file `path`) in a Slicer whose first slice is on C5, as Slicex's is,
+/// cut where the file's `cues` say, or by its beats without any.
+fn load_loop(song: &mut Song, index: usize, shorthand: ContentPath, path: &Path, cues: usize) {
+    let channel = &mut song.channels[index];
+    channel.kind = ChannelKind::Synth(SynthKind::Slicer);
+    let module = gm::instrument(&mut channel.rack, SynthKind::Slicer);
+    let _ = super::load_pick(module, path, &[], Some(shorthand));
+    module.file.key_low = 60;
+    module.file.preset_name = file_stem(&path.to_string_lossy());
+    if let Some(blob) = &mut module.file.custom_data
+        && let Some(at) = blob.windows(4).position(|w| w == b"SENS")
+        && let Some(sens) = blob.get_mut(at + 8..at + 13)
+    {
+        if cues > 1 {
+            sens[..4].fill(0);
+        }
+        // AUTO off: the project has its notes.
+        sens[4] = 0;
+    }
+}
+
+/// `path` (with `/`) below an FL Studio folder, when it is one of FL's own files: after a `%…%` variable, or from
+/// `Data/Patches` on in another installation's path.
+#[cfg(not(target_arch = "wasm32"))]
+fn factory_path(path: &str) -> Option<PathBuf> {
+    let clean = |rest: &str| {
+        let inside = PathBuf::from(rest.trim_start_matches('/'));
+        ProjectFiles::stays_inside(&inside).then_some(inside)
+    };
+    if let Some((variable, rest)) = path.strip_prefix('%').and_then(|p| p.split_once('%')) {
+        return match variable.to_ascii_lowercase().as_str() {
+            "flstudiofactorydata" => clean(rest),
+            "flstudiodata" => Some(Path::new("Data").join(clean(rest)?)),
+            _ => None,
+        };
+    }
+    let at = path.to_ascii_lowercase().find("/data/patches/")?;
+    clean(path.get(at..)?)
+}
+
+/// The FL Studio folders on this computer, the newest first: Windows only, whose projects play FL's own samples.
+#[cfg(not(target_arch = "wasm32"))]
+fn fl_studios() -> &'static [PathBuf] {
+    static FOUND: std::sync::OnceLock<Vec<PathBuf>> = std::sync::OnceLock::new();
+    FOUND.get_or_init(|| {
+        let programs = ["ProgramFiles", "ProgramFiles(x86)"].map(std::env::var_os);
+        let programs = (programs.into_iter().flatten()).filter(|_| cfg!(windows));
+        let mut found: Vec<PathBuf> = programs
+            .flat_map(|p| std::fs::read_dir(Path::new(&p).join("Image-Line")))
+            .flat_map(|dir| dir.flatten().map(|e| e.path()))
+            .filter(|p| p.join("Data").is_dir())
+            .chain(
+                std::env::var_os("WL_FL_STUDIO")
+                    .filter(|_| cfg!(test))
+                    .map(PathBuf::from),
+            )
+            .collect();
+        found.sort();
+        found.reverse();
+        found
+    })
+}
+
 /// A file named `name` (any case) in `dir` or below, at most [`SEARCH_DEPTH`] deep and [`SEARCH_ENTRIES`] entries;
 /// links are not followed.
 #[cfg(not(target_arch = "wasm32"))]
@@ -492,6 +811,166 @@ mod tests {
         state.extend((name.len() as u64).to_le_bytes());
         state.extend(name.as_bytes());
         Value::var(state)
+    }
+
+    /// Every FL Studio project below `WL_FLP_DIR`, as `WL_FLP_DIR=… cargo test --lib real_projects -- --ignored
+    /// --nocapture`: each opens, builds its engine and is summed up. The projects are not ours to keep here.
+    #[test]
+    #[ignore = "needs FL Studio projects"]
+    fn real_projects_open_and_play() {
+        use crate::audio_engine::{SongAudioEngine, heal};
+        use honeydew_audio::device::AudioRenderer;
+        let root = PathBuf::from(std::env::var_os("WL_FLP_DIR").expect("WL_FLP_DIR"));
+        let user = std::env::temp_dir().join(format!("honeydew-flps-{}", std::process::id()));
+        let mut stack = vec![root];
+        let mut projects = Vec::new();
+        while let Some(path) = stack.pop() {
+            if path.is_dir() {
+                stack.extend(std::fs::read_dir(path).unwrap().flatten().map(|e| e.path()));
+            } else if (path.extension()).is_some_and(|e| e.eq_ignore_ascii_case("flp")) {
+                projects.push(path);
+            }
+        }
+        projects.sort();
+        for path in projects {
+            let mut files = ProjectFiles::with_provider(Box::new(MemFiles::default()));
+            (files.user, files.copies) = (Some(user.clone()), false);
+            let bytes = std::fs::read(&path).unwrap();
+            let name = file_stem(&path.to_string_lossy());
+            let started = std::time::Instant::now();
+            let Some(song) = files.open_flp(&path, &bytes, None) else {
+                println!("== {name}: NOT OPENED {:?}", files.message);
+                continue;
+            };
+            let opening = started.elapsed().as_millis();
+            let mut samples = crate::sample_cache::SampleCache::default();
+            samples.load(&song, &crate::sample_cache::reader(&files));
+            let mut peak = 0.0f32;
+            let built = crate::plugins::rendering(|| {
+                SongAudioEngine::playing(&song, 44_100.0, &samples, None)
+            });
+            match built {
+                Ok(mut engine) => {
+                    engine.play();
+                    let started = std::time::Instant::now();
+                    let mut out = vec![0.0f32; 2048];
+                    for _ in 0..44_100 * 8 / 1024 {
+                        engine.render(&mut out, 2);
+                        peak = out.iter().fold(peak, |p, v| p.max(v.abs()));
+                    }
+                    println!("   8 s in {} ms", started.elapsed().as_millis());
+                }
+                Err(e) => println!("   NO ENGINE {e:?}"),
+            }
+            let count = song.channels.len();
+            let racks: Vec<_> = (song.channels.iter())
+                .flat_map(|c| &c.rack.modules)
+                .filter(|m| m.params.first() != Some(&0.0))
+                .map(|m| {
+                    m.file
+                        .plugin
+                        .as_ref()
+                        .map_or(m.type_id.to_string(), |p| p.name.clone())
+                })
+                .collect();
+            println!("== {name}: {count} channels, {opening} ms, peak {peak:.3} {racks:?}");
+            for line in (files.message.iter().flatten()).chain(&heal::take_left_out()) {
+                println!("   {}", line.replace('\n', " | "));
+            }
+        }
+        let _ = std::fs::remove_dir_all(user);
+    }
+
+    /// WL Studio: a SoundFont Player channel plays its SoundFont, found in a folder below the project's, at its patch;
+    /// a Slicex one the loop its state holds, from C5 up; and each says what it misses where the file is nowhere.
+    #[test]
+    fn fls_own_players_open_their_files() {
+        let dir = std::env::temp_dir().join(format!("honeydew-players-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Project/Fonts")).unwrap();
+        let font = crate::sf2::tests::soundfont(&[("Piano", 0, 0), ("Flute", 73, 0)]);
+        std::fs::write(dir.join("Project/Fonts/Set.sf2"), font).unwrap();
+        let player = |path: &str| {
+            let mut state: Vec<u8> = [5i32, 74, 0, 128, 128, 0, -1]
+                .iter()
+                .flat_map(|v| v.to_le_bytes())
+                .collect();
+            state.push(path.len() as u8);
+            state.extend(path.as_bytes());
+            state.extend([0xFF; 4]);
+            Value::var(state)
+        };
+        // A WAV of a second, with cues at its start and its middle.
+        let chunk = |id: &[u8; 4], body: &[u8]| {
+            [&id[..], &(body.len() as u32).to_le_bytes(), body].concat()
+        };
+        let cue = |id: u32, at: u32| {
+            let words = [id, at, u32::from_le_bytes(*b"data"), 0, 0, at];
+            words.map(u32::to_le_bytes).concat()
+        };
+        let mut fmt = vec![1, 0, 1, 0];
+        fmt.extend(44_100u32.to_le_bytes());
+        fmt.extend(88_200u32.to_le_bytes());
+        fmt.extend([2, 0, 16, 0]);
+        let pcm: Vec<u8> = (0..44_100i32)
+            .flat_map(|i| (((i % 100) * 200 - 10_000) as i16).to_le_bytes())
+            .collect();
+        let cues = [&2u32.to_le_bytes()[..], &cue(1, 0), &cue(2, 22_050)].concat();
+        let wav = [
+            &b"WAVE"[..],
+            &chunk(b"fmt ", &fmt),
+            &chunk(b"data", &pcm),
+            &chunk(b"cue ", &cues),
+        ]
+        .concat();
+        let mut slicex = vec![0; 8];
+        slicex.push(8);
+        slicex.extend(b"Loop.wav");
+        slicex.extend([0; 4]);
+        slicex.extend(chunk(b"RIFF", &wav));
+        let channel = |i: u16, name: &str, plugin: &str, state: Value| {
+            vec![
+                ev(id::CH_NEW, Value::U16(i)),
+                ev(id::CH_TYPE, Value::U8(2)),
+                ev(id::PLUGIN_NAME, utf16(plugin)),
+                ev(id::DISPLAY_NAME, utf16(name)),
+                ev(id::PLUGIN_STATE, state),
+            ]
+        };
+        let font = "Fruity Soundfont Player";
+        let project = flp(
+            96,
+            [
+                vec![ev(id::VERSION, Value::var(b"24.2.2.4597\0".to_vec()))],
+                channel(0, "Wind", font, player(r"D:\Old PC\SET.SF2")),
+                channel(1, "Gone", font, player(r"D:\Old PC\Other.sf2")),
+                channel(2, "Break", "Slicex", Value::var(slicex)),
+            ]
+            .concat(),
+        );
+        let mut files = ProjectFiles::with_provider(Box::new(MemFiles::default()));
+        (files.user, files.copies) = (Some(dir.join("User")), false);
+        let song = files
+            .open_flp(&dir.join("Project/Song.flp"), &project, None)
+            .unwrap();
+        let lines = files.message.clone().unwrap_or_default().join("\n");
+        let kind = |c: usize| song.channels[c].kind;
+        assert_eq!(kind(1), ChannelKind::Synth(SynthKind::SoundFontPlayer));
+        let module = &song.channels[1].rack.modules[0];
+        let font = crate::flm::sf2d::Sf2d::read(module.file.custom_data.as_deref().unwrap());
+        assert_eq!(font.unwrap().patch, 1);
+        assert_ne!(kind(2), ChannelKind::Synth(SynthKind::SoundFontPlayer));
+        assert!(lines.contains("Gone: missing SoundFont"), "{lines}");
+        assert!(
+            !lines.contains("Wind") && !lines.contains("Break"),
+            "{lines}"
+        );
+        assert_eq!(kind(3), ChannelKind::Synth(SynthKind::Slicer));
+        let slicer = &song.channels[3].rack.modules[0];
+        assert_eq!(slicer.file.key_low, 60);
+        let mut samples = crate::sample_cache::SampleCache::default();
+        samples.load(&song, &reader(&files));
+        assert_eq!(samples.missing().count(), 0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

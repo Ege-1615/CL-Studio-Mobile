@@ -138,6 +138,8 @@ pub struct StretchJob {
     stream: Arc<Stream>,
     stretching: Option<Stretching>,
     render: Option<SampleData>,
+    /// The render broke: the sample stays silent stretched, rather than streaming in for ever.
+    broken: bool,
 }
 
 /// The [`StretchJob`]s started and not yet taken ([`SampleCache::take_jobs`]). A clone of the cache takes none: they are
@@ -160,13 +162,21 @@ impl StretchJob {
             return self;
         };
         let stream = &self.stream;
-        while stream.filled() < stream.frames() {
-            if Arc::strong_count(stream) <= 2 {
-                return self;
+        let rendered = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            while stream.filled() < stream.frames() {
+                if Arc::strong_count(stream) <= 2 {
+                    return None;
+                }
+                let before = stream.filled();
+                stretching.fill(before + STREAM_FRAMES);
+                if stream.filled() == before {
+                    panic!("a stretch that renders nothing");
+                }
             }
-            stretching.fill(stream.filled() + STREAM_FRAMES);
-        }
-        self.render = Some(stretching.finish());
+            Some(stretching.finish())
+        }));
+        self.broken = rendered.is_err();
+        self.render = rendered.unwrap_or(None);
         self
     }
 }
@@ -531,6 +541,7 @@ impl SampleCache {
             stream,
             stretching: Some(stretching),
             render: None,
+            broken: false,
         });
     }
 
@@ -547,7 +558,14 @@ impl SampleCache {
         let current = (self.streams.get(&job.key)).is_some_and(|s| Arc::ptr_eq(s, &job.stream));
         let same = (self.get(&job.key.0)).is_some_and(|sample| Arc::ptr_eq(&sample, &job.sample));
         let Some(render) = job.render.filter(|_| current && same) else {
-            return false;
+            // Its stream would fill no more: the next load starts it over, or leaves a broken one silent.
+            if current {
+                self.streams.remove(&job.key);
+                if job.broken {
+                    self.stretched.insert(job.key, None);
+                }
+            }
+            return current;
         };
         self.streams.remove(&job.key);
         let fits = pcm_bytes(&render) <= self.room();
@@ -1299,16 +1317,19 @@ fn load_sfz(
     room: usize,
     disk: Option<&Locator>,
 ) -> (Option<SoundFont>, Vec<SampleKey>) {
-    let (Some(relative), ContentPath::Shorthand { root, .. }) = (in_library(path), path) else {
+    let Some(relative) = in_library(path) else {
         return (None, Vec::new());
     };
     let Some(text) = read(path) else {
         return (None, Vec::new());
     };
     let folder = relative.parent().unwrap_or(Path::new(""));
-    let inside = |relative: String| ContentPath::Shorthand {
-        root: *root,
-        relative,
+    let inside = |relative: String| match path {
+        ContentPath::Shorthand { root, .. } => ContentPath::Shorthand {
+            root: *root,
+            relative,
+        },
+        ContentPath::Plain(_) => ContentPath::Plain(relative),
     };
     let beside = |name: &str| sfz_file(path, name);
     let text_of = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
@@ -1523,10 +1544,22 @@ fn plan(costs: &[Cost], room: usize) -> Vec<Keep> {
 /// The file `name` that the SFZ at `sfz` names, from the SFZ's folder (`..` included); `None` when that would leave
 /// the user or content folder it is in, or `sfz` is in neither.
 pub(crate) fn sfz_file(sfz: &ContentPath, name: &str) -> Option<ContentPath> {
-    let (Some(relative), ContentPath::Shorthand { root, .. }) = (in_library(sfz), sfz) else {
-        return None;
-    };
+    let relative = in_library(sfz)?;
     let folder = relative.parent().unwrap_or(Path::new(""));
+    let ContentPath::Shorthand { root, .. } = sfz else {
+        // In a library folder: by its own path, never out of that folder.
+        let mut file = folder.to_owned();
+        for part in Path::new(name).components() {
+            match part {
+                Component::Normal(part) => file.push(part),
+                Component::CurDir => {}
+                Component::ParentDir => drop(file.pop().then_some(())?),
+                Component::RootDir | Component::Prefix(_) => return None,
+            }
+        }
+        let file = ContentPath::Plain(file.to_str()?.replace('\\', "/"));
+        return in_library(&file).is_some().then_some(file);
+    };
     let (joined, mut parts) = (folder.join(name), Vec::new());
     for part in joined.components() {
         match part {

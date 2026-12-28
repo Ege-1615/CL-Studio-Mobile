@@ -26,6 +26,7 @@ use crate::ui::focus;
 use crate::ui::keyboard::KeyInput;
 use crate::ui::keyboard_settings::KeyboardMode;
 use crate::ui::main_screen::{MainScreen, ScreenActions, ScreenInput, track_rows};
+use crate::ui::pc::{self, Window};
 use crate::ui::performance;
 use crate::ui::piano_roll::notes::project_scale;
 use crate::ui::piano_roll::{PianoRoll, PianoRollAction};
@@ -35,7 +36,6 @@ use crate::ui::split;
 use crate::ui::transport_extras::Load;
 use crate::ui::views::main_menu::{QUIT_TAG, exit_question, quit_question};
 use crate::ui::views::{self, AppCtx, Nav, Navigation, Overlay, Slots, SongEdit, View};
-use crate::ui::pc::{self, Window};
 use crate::ui::{panel_resize, wheels};
 
 mod audio_edit;
@@ -141,6 +141,9 @@ fn audio_gesture(input: &egui::InputState, on_release: bool) -> bool {
     }
 }
 
+/// The share of its time one core may take for the sound before the racks share the others.
+const CROWDED: f32 = 0.6;
+
 pub struct HoneydewApp {
     /// Android: the frames in a row a panic ended ([`eframe::App::update`]).
     #[cfg(target_os = "android")]
@@ -153,6 +156,8 @@ pub struct HoneydewApp {
     settings_saved: Settings,
     /// Saved settings not yet written to disk: they are, once no pointer button is down.
     settings_unflushed: bool,
+    /// WL Studio: the project took more of one core than [`CROWDED`]: the racks share the others until the app closes.
+    crowded: bool,
     /// After a failed flush: the time (`egui::InputState::time`) to try again at, a second later.
     settings_retry_at: Option<f64>,
     /// Where the settings are kept (`settings::storage`); `None` keeps them for the session only.
@@ -316,6 +321,7 @@ impl Default for HoneydewApp {
             settings: Settings::default(),
             settings_saved: Settings::default(),
             settings_unflushed: false,
+            crowded: false,
             settings_retry_at: None,
             storage: None,
             theme: theme_by_id(Settings::default().theme),
@@ -426,8 +432,8 @@ impl HoneydewApp {
         let disk = sample_cache::disk_locator(&app.files);
         app.audio.samples.set_disk(disk);
         // The library folders (Honeydew change, #144), before the last song reads its samples.
-        let (user, added) = (app.files.user_dir(), &app.settings.library_folders);
-        crate::ui::main_menu::library::set_library_folders(user, added);
+        let (user, added) = (app.files.user_dir(), app.settings.all_library_folders());
+        crate::ui::main_menu::library::set_library_folders(user, &added);
         #[cfg(target_os = "android")]
         crate::android::request_orientation(app.settings.android_orientation());
         app.midi.link = crate::midi::device::MidiLink::platform(cc.egui_ctx.clone());
@@ -619,7 +625,8 @@ impl HoneydewApp {
                 self.audio
                     .set_smooth_sound(&self.song, self.settings.smooth_sound);
             }
-            self.audio.set_multi_core(self.settings.many_cores());
+            self.audio
+                .set_multi_core(self.settings.many_cores() || self.crowded);
             if self.settings.play_truncated_notes != self.settings_saved.play_truncated_notes {
                 self.audio
                     .set_truncated_notes(self.settings.play_truncated_notes);
@@ -1908,6 +1915,11 @@ impl HoneydewApp {
             peak: p.peak,
             smoothed: p.smoothed,
         };
+        // WL Studio: a project one core hardly keeps up with gets the others without being asked for them.
+        if p.smoothed > CROWDED && !self.crowded && !self.settings.many_cores() {
+            self.crowded = true;
+            self.audio.set_multi_core(true);
+        }
         let page = (self.nav.overlays.iter())
             .any(|o| matches!(o, Overlay::MainMenu(views::MenuTab::Project)));
         if page && p.moving() {
@@ -2560,7 +2572,8 @@ impl HoneydewApp {
                             .then(|| channel.map(|c| c.name.clone()))
                             .flatten();
                         let title = title.as_deref();
-                        let Some(inner) = self.pc.frame(ui, &cx, work, (window, rect), title) else {
+                        let Some(inner) = self.pc.frame(ui, &cx, work, (window, rect), title)
+                        else {
                             if window == Window::Editor {
                                 navs.push(Nav::Collapse);
                             }
@@ -2737,9 +2750,8 @@ impl HoneydewApp {
                     self.main_screen
                         .chrome(ui, &cx, input, &regions, &mut actions);
                 }
-                if !on_pc || self.pc.keys_open {
-                    views::drum_editor::after_chrome(&mut self.slots.drum_editor, ui, &mut app);
-                }
+                // Every frame, the PC interface's without its keys too: it lands the samples stretched on the worker.
+                views::drum_editor::after_chrome(&mut self.slots.drum_editor, ui, &mut app);
                 // The corner buttons go over the rack and under the other overlays.
                 let hue = app.song.channels.get(input.selected).map_or(0.0, |c| c.hue);
                 let ink = crate::theme::channel_color(hue, cx.theme).to_color32();
@@ -3080,7 +3092,7 @@ impl HoneydewApp {
         #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
         self.sounds(ctx, &metrics);
         #[cfg(not(any(target_arch = "wasm32", target_os = "ios")))]
-        self.updates();
+        self.updates(ctx);
         self.burn_notes(ctx, tick);
         self.start_up(ctx);
         self.bundle_wait(ctx, tick);
@@ -3222,10 +3234,10 @@ mod tests {
     mod midi;
     mod module_samples;
     mod nav_gaps;
-    mod pc_interface;
     mod new_channel;
     mod new_song;
     mod new_template;
+    mod pc_interface;
     mod peer_live;
     mod performance_monitor;
     mod picker_rules;

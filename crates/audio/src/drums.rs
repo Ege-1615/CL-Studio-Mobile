@@ -606,7 +606,7 @@ pub fn stretch_frames(frames: usize, ratio: f64, semitones: f64) -> usize {
 /// `STR1`'s (ratio, pitch ratio) as [`stretch`] renders them.
 fn factors(ratio: f64, semitones: f64) -> (f64, f64) {
     let ratio = if ratio.is_finite() {
-        ratio.clamp(0.25, 4.0)
+        ratio.clamp(0.2, 10.0)
     } else {
         1.0
     };

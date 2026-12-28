@@ -2087,6 +2087,7 @@ dependencies = [
  "lemon-phaser",
  "lemon-sampler",
  "lemon-slicer",
+ "lemon-small-fx",
  "lemon-soft-clipper",
  "lemon-stereo-enhancer",
  "lemon-stereo-shaper",

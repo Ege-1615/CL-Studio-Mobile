@@ -291,6 +291,7 @@ const KSDATAFORMAT_GUID_TAIL: [u8; 14] = [
 /// `data` included, keeps what is there.
 fn decode_wav(chunks: &[u8], run: &mut Run<'_>) -> Result<SampleData, DecodeError> {
     let (mut fmt, mut data, mut meta) = (None, None, SampleMeta::default());
+    let mut fact = 0;
     for (id, body) in riff_chunks(chunks) {
         match id {
             b"fmt " if fmt.is_none() => fmt = Some(body),
@@ -308,12 +309,18 @@ fn decode_wav(chunks: &[u8], run: &mut Run<'_>) -> Result<SampleData, DecodeErro
                     Some(f32::from_bits(le_u32(body, 20))).filter(|t| t.is_finite() && *t > 0.0);
             }
             b"cue " if meta.cues.is_empty() => meta.cues = cue_points(body),
+            b"fact" if body.len() >= 4 => fact = le_u32(body, 0) as usize,
             _ => {}
         }
     }
     let fmt = fmt.ok_or(DecodeError::Malformed("no fmt chunk"))?;
     let data = data.ok_or(DecodeError::Malformed("no data chunk"))?;
-    let (channels, sample_rate, width, float) = wav_format(fmt)?;
+    let (channels, sample_rate, width, float) = match wav_format(fmt) {
+        Err(DecodeError::Unsupported) if packed(fmt, data) => {
+            return decode_packed(fmt, data, fact, meta, run);
+        }
+        format => format?,
+    };
     let stride = channels * width;
     let frames = data.len() / stride;
     if frames == 0 {
@@ -341,6 +348,52 @@ fn decode_wav(chunks: &[u8], run: &mut Run<'_>) -> Result<SampleData, DecodeErro
         right: (channels >= 2).then(|| channel(1, frames)),
         meta,
     })
+}
+
+/// Whether a WAV with this `fmt ` holds a whole Ogg Vorbis or MP3 stream in place of samples (WL Studio): FL Studio's
+/// own samples and what it saves compressed (tags 0x674F to 0x6771), and MP3 in WAV (0x55).
+fn packed(fmt: &[u8], data: &[u8]) -> bool {
+    let tag = le_u16(fmt, 0);
+    data.starts_with(b"OggS") || matches!(tag, 0x674F..=0x6751 | 0x676F..=0x6771 | 0x55)
+}
+
+/// The stream a [`packed`] WAV holds, with the WAV's own loop, cues and tempo, cut to the frames its `fact` counts (an
+/// encoder pads the end).
+fn decode_packed(
+    fmt: &[u8],
+    data: &[u8],
+    fact: usize,
+    meta: SampleMeta,
+    run: &mut Run<'_>,
+) -> Result<SampleData, DecodeError> {
+    let mut sample = match le_u16(fmt, 0) {
+        0x55 if !data.starts_with(b"OggS") => {
+            guarded("MP3 decoder panicked", || decode_mp3(data, run))?
+        }
+        _ => {
+            let whole = guarded("Ogg decoder panicked", || decode_ogg(data, run));
+            match (whole, fmt.get(26..)) {
+                // The headers can be in the `fmt ` chunk alone.
+                (Err(DecodeError::Unsupported | DecodeError::Malformed(_)), Some(head))
+                    if head.starts_with(b"OggS") =>
+                {
+                    let joined = [head, data].concat();
+                    guarded("Ogg decoder panicked", || decode_ogg(&joined, run))?
+                }
+                (whole, _) => whole?,
+            }
+        }
+    };
+    if (1..sample.frames()).contains(&fact) {
+        sample.left = sample.left[..fact].into();
+        sample.right = sample.right.map(|right| right[..fact].into());
+    }
+    let frames = sample.frames();
+    let own = std::mem::replace(&mut sample.meta, meta);
+    sample.meta.loop_frames = (sample.meta.loop_frames)
+        .map(|l| clamp_loop(l, frames))
+        .or(own.loop_frames);
+    Ok(sample)
 }
 
 /// A WAV `fmt ` chunk's channels, rate, bytes per sample and float flag, checked as [`decode`] checks them (the stream

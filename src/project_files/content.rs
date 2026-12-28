@@ -269,13 +269,13 @@ impl ProjectFiles {
 
 /// A file a song names by its own path (`ContentPath::Plain`): only one in a library folder (Honeydew change, #144,
 /// [`library_root_of`]), absolute and with no `..` on the way.
-fn library_file(path: &ContentPath) -> Option<PathBuf> {
+pub(super) fn library_file(path: &ContentPath) -> Option<&Path> {
     let ContentPath::Plain(text) = path else {
         return None;
     };
-    let path = PathBuf::from(text);
+    let path = Path::new(text);
     let clean = path.is_absolute() && !path.components().any(|c| c == Component::ParentDir);
-    (clean && library_root_of(&path).is_some()).then_some(path)
+    (clean && library_root_of(path).is_some()).then_some(path)
 }
 
 /// [`ProjectFiles::resolve`] for the roots `user` and `content` (the content folder; none on the web): all it needs of
@@ -330,7 +330,7 @@ pub(crate) fn resolve_in(
     path: &ContentPath,
 ) -> Option<PathBuf> {
     let ContentPath::Shorthand { root, relative } = path else {
-        return library_file(path);
+        return library_file(path).map(Path::to_owned);
     };
     if built_in(path).is_some() {
         return None;

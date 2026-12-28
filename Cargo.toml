@@ -58,6 +58,7 @@ lemon-formula-controller = { path = "vendor/lemon-studio/lemon-formula-controlle
 lemon-peak-controller = { path = "vendor/lemon-studio/lemon-peak-controller", features = ["linked", "embed"] }
 tesla = { path = "vendor/lemon-studio/tesla", features = ["linked", "embed"] }
 citrus = { path = "vendor/lemon-studio/citrus", features = ["linked", "embed"] }
+lemon-small-fx = { path = "vendor/lemon-studio/lemon-small-fx", features = ["embed"] }
 lemon-drum-sampler = { path = "vendor/lemon-studio/lemon-drum-sampler", features = ["linked", "embed"] }
 lemon-slicer = { path = "vendor/lemon-studio/lemon-slicer", features = ["linked", "embed"] }
 os-plugkit = { path = "vendor/lemon-studio/os-plugkit", features = ["embed"] }

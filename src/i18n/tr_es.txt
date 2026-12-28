@@ -444,3 +444,34 @@ Add Module|Modül ekle|Añadir módulo
 SENDS|GÖNDERİMLER|ENVÍOS
 Add Send|Gönderim ekle|Añadir envío
 Add MIDI Send|MIDI gönderimi ekle|Añadir envío MIDI
+SoundFont folder:|SoundFont klasörü:|Carpeta de SoundFonts:
+SoundFont folder|SoundFont klasörü|Carpeta de SoundFonts
+Forget the SoundFont folder|SoundFont klasörünü kaldır|Quitar la carpeta de SoundFonts
+Choose folder|Klasör seç|Elegir carpeta
+The folder of your .sf2 and .sfz files|.sf2 ve .sfz dosyalarının klasörü|La carpeta de tus archivos .sf2 y .sfz
+Samples, SoundFonts, .dwp libraries, anywhere|Sample, SoundFont ve .dwp kütüphaneleri|Samples, SoundFonts y librerías .dwp
+Added: {}|Eklendi: {}|Añadida: {}
+{} samples, {} SoundFonts, {} .dwp programs|{} sample, {} SoundFont, {} .dwp programı|{} samples, {} SoundFonts, {} programas .dwp
+They are under My Files in the pickers.|Seçicilerde My Files altında duruyorlar.|Están en My Files en los selectores.
+No file WL Studio plays is in it yet.|İçinde WL Studio'nun çalabileceği dosya yok.|No hay archivos que WL Studio pueda usar.
+No .sf2 or .sfz file is in it yet.|İçinde .sf2 veya .sfz dosyası yok.|No hay archivos .sf2 ni .sfz.
+Its VST plugins are made for Windows: a phone can't run them.|İçindeki VST'ler Windows için: telefon bunları çalıştıramaz.|Sus VST son para Windows: un teléfono no puede usarlos.
+Its VST plugins: add the folder under Plugin folders too.|İçindeki VST'ler için klasörü Plugin klasörleri'ne de ekle.|Para sus VST, añádela también en Carpetas de plugins.
+Kontakt libraries (.nki) only open in Kontakt itself.|Kontakt kütüphaneleri (.nki) yalnızca Kontakt'ta açılır.|Las librerías de Kontakt (.nki) solo se abren en Kontakt.
+Some of this project can't play here and stays silent:|Bu projenin bir kısmı burada çalamıyor, sessiz kalacak:|Parte de este proyecto no puede sonar aquí:
+Run the setup|Kurulumu çalıştır|Ejecutar el instalador
+The setup has ended: scanning for new plugins.|Kurulum bitti: yeni pluginler taranıyor.|El instalador terminó: buscando plugins nuevos.
+Run the setup instead: WL Studio finds its plugins once it has ended.|Bunun yerine kurulumu çalıştır: bitince WL Studio pluginlerini bulur.|Ejecuta el instalador: al terminar, WL Studio encontrará sus plugins.
+Phones can't run a setup: unpack it on a PC and add its sounds with a library folder.|Telefon kurulum çalıştıramaz: PC'de aç, seslerini kütüphane klasörü olarak ekle.|Un móvil no ejecuta instaladores: ábrelo en un PC y añade sus sonidos como carpeta de biblioteca.
+Without Wi-Fi it uses your mobile data.|Wi-Fi yoksa mobil verini kullanır.|Sin Wi-Fi usa tus datos móviles.
+Install it from the sounds ZIP of a Honeydew release (honeydew-v0.5.6-sounds.zip) or the content folder of a full download.|Honeydew sürümünün ses ZIP'inden (honeydew-v0.5.6-sounds.zip) ya da tam bir indirmenin content klasöründen kur.|Instálala desde el ZIP de sonidos de una versión de Honeydew (honeydew-v0.5.6-sounds.zip) o la carpeta content de una descarga completa.
+Download it, or install it from a file?|İndirilsin mi, yoksa dosyadan mı kurulsun?|¿Descargarla o instalarla desde un archivo?
+About 743 MB of instruments, kits and loops.|Yaklaşık 743 MB enstrüman, kit ve loop.|Unos 743 MB de instrumentos, kits y loops.
+Download the sound library?|Ses kütüphanesi indirilsin mi?|¿Descargar la biblioteca de sonidos?
+You can download or remove it later in SETTINGS.|Sonra AYARLAR'dan indirebilir veya kaldırabilirsin.|Puedes descargarla o quitarla luego en AJUSTES.
+The sound library is missing.|Ses kütüphanesi eksik.|Falta la biblioteca de sonidos.
+The sound library is downloaded.|Ses kütüphanesi indirildi.|La biblioteca de sonidos se ha descargado.
+The sound library could not be downloaded.|Ses kütüphanesi indirilemedi.|No se pudo descargar la biblioteca de sonidos.
+Restart WL Studio to use it.|Kullanmak için WL Studio'yu yeniden başlat.|Reinicia WL Studio para usarla.
+Later|Sonra|Más tarde
+From file…|Dosyadan…|Desde archivo…

@@ -490,3 +490,25 @@ pub fn child_main(args: &[String]) -> ! {
     }
     std::process::exit(0)
 }
+
+#[cfg(test)]
+mod tests {
+    use os_vst3::framed;
+
+    /// WL Studio: an FL Studio project's VST3 state.
+    #[test]
+    fn a_vst3_state_in_another_hosts_frame_is_taken_apart() {
+        let both = [&3u32.to_le_bytes()[..], b"abc", &2u32.to_le_bytes(), b"de"].concat();
+        assert_eq!(framed(&both), [(b"abc".to_vec(), b"de".to_vec())]);
+        let wide = [
+            &1u32.to_le_bytes()[..],
+            &3u64.to_le_bytes(),
+            b"abc",
+            &[0; 8],
+        ]
+        .concat();
+        assert_eq!(framed(&wide), [(b"abc".to_vec(), Vec::new())]);
+        assert_eq!(framed(b"a plain state of its own"), []);
+        assert_eq!(framed(&[]), []);
+    }
+}

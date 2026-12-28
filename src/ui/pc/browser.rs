@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::mpsc::TryRecvError;
 
 use eframe::egui::{Align2, Id, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
@@ -33,6 +34,8 @@ pub struct Browser {
     selected: Option<PathBuf>,
     decoding: Option<Decoding>,
     scroll: f32,
+    /// The rows of the trees with these roots, until a folder opens, closes or is read again.
+    rows: Option<(Vec<(String, PathBuf)>, Rc<Vec<Row>>)>,
     /// The first frame opened the user's samples.
     started: bool,
 }
@@ -66,7 +69,7 @@ impl Browser {
                 user.join(crate::ui::main_menu::SONGS_FOLDER),
             ));
         }
-        for added in &app.settings.library_folders {
+        for added in &app.settings.all_library_folders() {
             let path = PathBuf::from(added);
             let name = path
                 .file_name()
@@ -90,11 +93,19 @@ impl Browser {
         })
     }
 
-    fn rows(&mut self, app: &AppCtx) -> Vec<Row> {
+    fn rows(&mut self, app: &AppCtx) -> Rc<Vec<Row>> {
+        let roots = Self::roots(app);
+        if let Some((of, rows)) = &self.rows
+            && *of == roots
+        {
+            return rows.clone();
+        }
         let mut rows = Vec::new();
-        for (name, path) in Self::roots(app) {
+        for (name, path) in roots.clone() {
             self.walk(app, name, path, 0, &mut rows);
         }
+        let rows = Rc::new(rows);
+        self.rows = Some((roots, rows.clone()));
         rows
     }
 
@@ -166,6 +177,7 @@ impl Browser {
         tooltip::tip(ui, again, "Rescan", None);
         if hit.clicked() {
             self.listed.clear();
+            self.rows = None;
         }
 
         let rows = self.rows(app);
@@ -190,7 +202,10 @@ impl Browser {
         }
         self.scroll = self.scroll.clamp(0.0, most);
         let mut clicked = None;
-        for (n, row) in rows.iter().enumerate() {
+        // Only the rows in view are gone through.
+        let first = (self.scroll / (ROW * u)) as usize;
+        let shown = (body.height() / (ROW * u)) as usize + 3;
+        for (n, row) in rows.iter().enumerate().skip(first).take(shown) {
             let top = m.round_px(body.top() + 0.1 * u + n as f32 * ROW * u - self.scroll);
             let line = Rect::from_min_max(
                 pos2(body.left(), top),
@@ -247,6 +262,7 @@ impl Browser {
         if let Some((row, twice)) = clicked {
             self.selected = Some(row.path.clone());
             if row.folder {
+                self.rows = None;
                 if !self.open.remove(&row.path) {
                     // Read again as it opens.
                     self.listed.remove(&row.path);

@@ -207,6 +207,11 @@ fn with<R>(f: impl FnOnce(&mut Status) -> R) -> R {
     f(&mut STATUS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
+/// Whether the sound library is downloading.
+pub fn sounds_running() -> bool {
+    with(|s| s.sounds.running())
+}
+
 /// What the UPDATES tab shows now.
 pub fn status() -> Status {
     with(|s| s.clone())
@@ -374,6 +379,12 @@ pub fn install() {
     });
 }
 
+/// The system did not install the update ([`crate::android`]): UPDATES says why, and `Install` tries again.
+#[cfg(target_os = "android")]
+pub(crate) fn install_failed(why: String) {
+    with(|s| s.update = Job::Failed(why));
+}
+
 /// The update's download, then its install: what to tell.
 fn fetch_update(asset: &Asset) -> io::Result<String> {
     let to = update_path(&asset.name)?;
@@ -467,7 +478,7 @@ fn installed(to: &Path) -> io::Result<String> {
     match crate::android::install_apk(to).map_err(io::Error::other)? {
         true => Ok("The installer is open.".into()),
         false => Ok(format!(
-            "Allow {} to install apps, then tap Install again.",
+            "Allow {} to install apps, then come back: the installer opens.",
             crate::APP_NAME
         )),
     }

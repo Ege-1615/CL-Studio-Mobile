@@ -405,7 +405,11 @@ fn engine(
 ) -> Result<SongAudioEngine, RenderError> {
     // Its plugins are instances of its own, rendering offline from the live ones' state.
     let built =
-        crate::plugins::rendering(|| SongAudioEngine::with_samples(song, rate as f32, samples));
+        crate::plugins::rendering(|| {
+            // What does not play in the app is left out of the file too.
+            SongAudioEngine::with_samples(song, rate as f32, samples)
+                .or_else(|_| SongAudioEngine::playing(song, rate as f32, samples, None))
+        });
     let mut engine = built.map_err(RenderError::Build)?;
     engine.set_loop(None);
     engine.play_past_song_end();

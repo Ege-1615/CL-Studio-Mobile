@@ -1048,25 +1048,30 @@ impl Plugin {
     }
 
     /// Restores `save_state` bytes (also accepts a bare component state). A preset of another class is refused.
+    // WL Studio: a state another host wrote holds the two parts in its own frame; each reading that fits is tried
+    // before the bytes as they are, which a plugin may take without a word and be left in a broken state.
     pub fn load_state(&mut self, data: &[u8]) -> bool {
-        let p = if data.starts_with(b"VST3") {
-            match preset::Preset::parse(data) {
-                Some(p) if p.class_id.eq_ignore_ascii_case(&self.desc.id) => p,
-                _ => return false,
-            }
-        } else {
-            preset::Preset { class_id: self.desc.id.clone(), component: data.to_vec(), controller: Vec::new() }
-        };
+        if data.starts_with(b"VST3") {
+            return match preset::Preset::parse(data) {
+                Some(p) if p.class_id.eq_ignore_ascii_case(&self.desc.id) => self.set_parts(p.component, p.controller),
+                _ => false,
+            };
+        }
+        framed(data).into_iter().any(|(component, controller)| self.set_parts(component, controller))
+            || self.set_parts(data.to_vec(), Vec::new())
+    }
+
+    fn set_parts(&mut self, component: Vec<u8>, controller: Vec<u8>) -> bool {
         unsafe {
-            let s = Stream::create(p.component.clone());
+            let s = Stream::create(component.clone());
             if self.component.set_state(s.shared()) != kResultOk {
                 return false;
             }
             if let (Some(c), true) = (&self.controller, self.separate) {
-                let s = Stream::create(p.component);
+                let s = Stream::create(component);
                 c.set_component_state(s.shared());
-                if !p.controller.is_empty() {
-                    let s = Stream::create(p.controller);
+                if !controller.is_empty() {
+                    let s = Stream::create(controller);
                     c.set_state(s.shared());
                 }
             }
@@ -1544,3 +1549,31 @@ impl Drop for Plugin {
 mod mock;
 #[cfg(test)]
 mod tests;
+
+/// The component's and the controller's state in `data`, by each frame that fits it exactly (WL Studio): a whole
+/// `.vstpreset` after a short header, or each part after its length (32 or 64 bits), after a version word or none.
+pub fn framed(data: &[u8]) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let mut found = Vec::new();
+    let preset = data.windows(4).take(64).position(|w| w == b"VST3");
+    if let Some(p) = preset.and_then(|at| preset::Preset::parse(&data[at..])) {
+        found.push((p.component, p.controller));
+    }
+    let part = |at: usize, wide: bool| {
+        let word = if wide { 8 } else { 4 };
+        let mut size = [0; 8];
+        size[..word].copy_from_slice(data.get(at..at + word)?);
+        let end = usize::try_from(u64::from_le_bytes(size)).ok()?.checked_add(at + word)?;
+        Some((data.get(at + word..end)?.to_vec(), end))
+    };
+    for (start, wide) in [(0, false), (0, true), (4, false), (4, true)] {
+        let Some((component, next)) = part(start, wide).filter(|(c, _)| !c.is_empty()) else {
+            continue;
+        };
+        if next == data.len() {
+            found.push((component, Vec::new()));
+        } else if let Some((controller, _)) = part(next, wide).filter(|(_, end)| *end == data.len()) {
+            found.push((component, controller));
+        }
+    }
+    found
+}

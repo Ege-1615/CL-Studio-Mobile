@@ -946,6 +946,48 @@ fn tone_error(sample: &SampleData) -> f64 {
 /// Lossy decodes keep the tone's length, pitch and timing: the MP3 encoder delay and padding (LAME tag) and the Vorbis
 /// end (last granule position) are trimmed. Measured RMS errors: MP3 0.018 and Vorbis 0.010 aligned, both 0.035 or
 /// more one frame either way.
+/// WL Studio: FL Studio's own samples are WAVs that hold an Ogg Vorbis stream; MP3 in WAV is the like.
+#[test]
+fn a_wav_around_a_compressed_stream_decodes_with_its_own_loop_and_length() {
+    let chunk = |id: &[u8; 4], body: &[u8]| {
+        let pad = vec![0; body.len() % 2];
+        [&id[..], &(body.len() as u32).to_le_bytes(), body, &pad].concat()
+    };
+    let wav = |tag: u16, stream: &[u8]| {
+        let mut fmt = tag.to_le_bytes().to_vec();
+        fmt.extend([1, 0]);
+        fmt.extend(44_100u32.to_le_bytes());
+        fmt.extend(16_000u32.to_le_bytes());
+        fmt.extend([1, 0, 16, 0, 0, 0]);
+        let mut smpl = vec![0u8; 60];
+        smpl[12] = 60;
+        smpl[28] = 1;
+        smpl[44..48].copy_from_slice(&100u32.to_le_bytes());
+        smpl[48..52].copy_from_slice(&900u32.to_le_bytes());
+        let body = [
+            &b"WAVE"[..],
+            &chunk(b"fmt ", &fmt),
+            &chunk(b"fact", &1000u32.to_le_bytes()),
+            &chunk(b"data", stream),
+            &chunk(b"smpl", &smpl),
+        ]
+        .concat();
+        chunk(b"RIFF", &body)
+    };
+    for (tag, stream) in [
+        (0x674F, VORBIS_SINE),
+        (0x6750, VORBIS_SINE),
+        (0x55, MP3_SINE),
+    ] {
+        let whole = decode(stream).unwrap();
+        let held = decode(&wav(tag, stream)).unwrap();
+        assert_eq!(held.frames(), 1000, "{tag:#x}");
+        assert_eq!(held.left[..], whole.left[..1000]);
+        assert_eq!(held.meta.unity_note, Some(60));
+        assert_eq!(held.meta.loop_frames, Some((100, 900)));
+    }
+}
+
 #[test]
 fn mp3_and_ogg_vorbis_decode_in_time_and_in_tune() {
     for (name, bytes) in [("mp3", MP3_SINE), ("vorbis", VORBIS_SINE)] {

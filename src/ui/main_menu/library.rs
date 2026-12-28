@@ -644,6 +644,49 @@ pub fn library_roots(user: Option<&Path>, added: &[String]) -> Vec<PathBuf> {
     roots
 }
 
+/// What a folder holds, below it too, of what the app opens itself and of what it can't ([`playable`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Playable {
+    pub samples: usize,
+    pub soundfonts: usize,
+    pub programs: usize,
+    pub plugins: usize,
+    pub kontakt: usize,
+}
+
+impl Playable {
+    /// The files the app opens itself.
+    pub fn all(self) -> usize {
+        self.samples + self.soundfonts + self.programs
+    }
+}
+
+/// Counts what is in `folder` ([`Playable`]), looking at 20 000 entries at most.
+pub fn playable(folder: &Path) -> Playable {
+    let (mut found, mut seen, mut folders) = (Playable::default(), 0, vec![folder.to_owned()]);
+    while let Some(dir) = folders.pop() {
+        for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            seen += 1;
+            if seen > 20_000 {
+                return found;
+            }
+            let path = entry.path();
+            let ext = path.extension().unwrap_or_default().to_string_lossy();
+            let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            match ext.to_ascii_lowercase().as_str() {
+                "wav" | "mp3" | "ogg" | "flac" | "aif" | "aiff" => found.samples += 1,
+                "sf2" | "sfz" => found.soundfonts += 1,
+                "dwp" => found.programs += 1,
+                "vst3" | "dll" | "clap" => found.plugins += 1,
+                "nki" | "nkc" | "nkx" => found.kontakt += 1,
+                _ if is_dir => folders.push(path),
+                _ => {}
+            }
+        }
+    }
+    found
+}
+
 /// The library folder `path` is in, or is.
 pub fn library_root_of(path: &Path) -> Option<PathBuf> {
     library_folders()

@@ -74,13 +74,26 @@ impl HoneydewApp {
             .flash("Downloading the sound library...\nMain menu > UPDATES shows how far it is.");
     }
 
-    pub(super) fn updates(&mut self) {
+    /// The user asked for the sound library (WL Studio): it downloads over mobile data too, as the question said, where
+    /// it waited for Wi-Fi without a word before; UPDATES opens, which shows how far it is.
+    pub(super) fn download_sounds_now(&mut self) {
+        self.settings.sounds_mobile_data = true;
+        update::allow_mobile_data(true);
+        self.download_sounds();
+        self.navigate(Nav::Open(Overlay::MainMenu(MenuTab::Updates)));
+    }
+
+    pub(super) fn updates(&mut self, ctx: &eframe::egui::Context) {
+        // Its end is told as it ends, not at the next touch.
+        if update::sounds_running() {
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
         update::allow_mobile_data(self.settings.sounds_mobile_data);
         if self.nav.take_answer(NEWS_TAG) == Some(true) {
             self.navigate(Nav::Open(Overlay::MainMenu(MenuTab::Updates)));
         }
         if self.nav.take_answer(SOUNDS_DOWNLOAD_TAG) == Some(true) {
-            self.download_sounds();
+            self.download_sounds_now();
         }
         if self.nav.take_answer(SOUNDS_REMOVE_TAG) == Some(true) {
             self.remove_sounds();

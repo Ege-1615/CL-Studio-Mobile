@@ -390,6 +390,9 @@ pub struct Settings {
     /// user added to the library, by path, in the order added ([`crate::ui::main_menu::library::library_folders`]).
     #[serde(rename = "libraryFolders")]
     pub library_folders: Vec<String>,
+    /// SETTINGS `SoundFont folder` (WL Studio): the folder of the user's `.sf2` and `.sfz` files, by path; "" for none.
+    #[serde(rename = "soundFontFolder")]
+    pub soundfont_folder: String,
 }
 
 /// `Input gain`'s range in dB.
@@ -478,11 +481,21 @@ impl Default for Settings {
             input_gain_db: 0.0,
             value_bubble: true,
             library_folders: Vec::new(),
+            soundfont_folder: String::new(),
         }
     }
 }
 
 impl Settings {
+    /// Every folder the user added to the library: the library folders, then the SoundFont folder.
+    pub fn all_library_folders(&self) -> Vec<String> {
+        let mut all = self.library_folders.clone();
+        if !self.soundfont_folder.is_empty() && !all.contains(&self.soundfont_folder) {
+            all.push(self.soundfont_folder.clone());
+        }
+        all
+    }
+
     /// The racks share the processor's cores: `Multi core processing`, and always with `Smooth sound`, which one core
     /// alone cannot keep up for a heavy project.
     pub fn many_cores(&self) -> bool {
@@ -963,6 +976,7 @@ mod tests {
             input_gain_db: 6.5,
             value_bubble: !d.value_bubble,
             library_folders: vec!["/storage/emulated/0/Music".into()],
+            soundfont_folder: "/storage/emulated/0/SF2".into(),
         }
     }
 
@@ -1271,6 +1285,7 @@ mod tests {
                 "showValueWhileDragging",
                 "showWheels",
                 "smoothSound",
+                "soundFontFolder",
                 "soundModeAndr",
                 "soundsNoticeSeen",
                 "soundsOverMobileData",

@@ -2,6 +2,7 @@ mod audio_clips;
 
 pub use audio_clips::{fit_audio_clip, source_beats};
 mod drums;
+pub mod heal;
 mod generators;
 mod input;
 mod live;

@@ -888,10 +888,21 @@ fn an_undo_to_a_ratio_the_cache_let_go_streams_it_in_with_no_whole_render_on_the
 
 #[test]
 fn a_song_loads_stretch_streams_in_and_lands_with_no_drum_editor_shown() {
+    stretch_lands_without_the_editor(false);
+}
+
+/// WL Studio: the PC interface, whose chrome pass left it out, showed `Loading` for good.
+#[test]
+fn a_stretch_lands_in_the_pc_interface_too() {
+    stretch_lands_without_the_editor(true);
+}
+
+fn stretch_lands_without_the_editor(pc: bool) {
     // A song load's `STR1` render streams in like a `Stretch`; the chrome pass (`after_chrome`) lands it every frame,
     // whatever view shows.
     let mut rig = Rig::new();
     rig.click(OUTSIDE);
+    rig.app.settings.pc_interface = pc;
     rig.app.add_default_drums(0);
     let mut kit = DrumKit::default();
     kit.insert_slot(0, SamplerSlot::default());

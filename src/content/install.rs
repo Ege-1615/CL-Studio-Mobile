@@ -830,3 +830,18 @@ mod tests {
         assert_eq!(Bundle::open(&target).unwrap().index.release, "0.3.0");
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32"), not(mobile)))]
+mod live {
+    /// The published sound library downloads whole (WL Studio): `WL_SOUNDS_DIR=… cargo test --lib live_sounds --
+    /// --ignored --nocapture`.
+    #[test]
+    #[ignore = "downloads 750 MB"]
+    fn live_sounds_download() {
+        let dir = std::path::PathBuf::from(std::env::var_os("WL_SOUNDS_DIR").expect("a folder"));
+        let url = crate::update::sounds_url(super::SHIPPED_RELEASE.trim());
+        let got = super::download(&url, &dir, &Default::default(), &crate::update::get);
+        println!("{:?}", got.as_ref().map(Vec::len));
+        assert!(got.is_ok() && super::complete(&dir));
+    }
+}

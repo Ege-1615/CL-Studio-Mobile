@@ -315,7 +315,7 @@ fn embedded_flac_decodes_with_or_without_its_length_word() {
 }
 
 #[test]
-fn a_bad_format_record_drops_the_zone() {
+fn a_file_zone_plays_whatever_its_format_says() {
     let bad = [
         format(0, 1, 44_100.0, (0, 0, 0)),
         format(1 << 32, 1, 44_100.0, (0, 0, 0)),
@@ -325,7 +325,7 @@ fn a_bad_format_record_drops_the_zone() {
     ];
     for format in bad {
         let records = [zone(&[format, record(0x1F6, b"a.wav")])];
-        assert_eq!(dwp::read(&program(&records)).unwrap().len(), 0);
+        assert_eq!(dwp::read(&program(&records)).unwrap().len(), 1);
     }
     let good = [zone(&[
         format((1 << 32) - 1, 2, 44_100.0, (0, 0, 0)),
@@ -338,6 +338,47 @@ fn a_bad_format_record_drops_the_zone() {
         zone(&[record(0x1F6, b"dir\\..")]),
     ];
     assert_eq!(dwp::read(&program(&silent)).unwrap().len(), 0);
+}
+
+/// WL Studio: 24-bit PCM, a whole WAV, and audio whose format gives no frames.
+#[test]
+fn other_embedded_audio_decodes() {
+    let pcm24 = [[0u8, 0, 0x40], [0, 0, 0xC0], [0, 0, 0x20]].concat();
+    let mut wav = [
+        &b"RIFF"[..],
+        &40u32.to_le_bytes(),
+        b"WAVEfmt ",
+        &16u32.to_le_bytes(),
+    ]
+    .concat();
+    wav.extend([1, 0, 1, 0]);
+    wav.extend(44_100u32.to_le_bytes());
+    wav.extend(88_200u32.to_le_bytes());
+    wav.extend([2, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(4u32.to_le_bytes());
+    wav.extend([0, 0x40, 0, 0xC0]);
+    let zones = [
+        zone(&[format(3, 1, 44_100.0, (0, 0, 0)), record(0x205, &pcm24)]),
+        zone(&[format(2, 1, 44_100.0, (0, 0, 0)), record(0x205, &wav)]),
+        zone(&[format(0, 1, 44_100.0, (0, 0, 0)), pcm16(&[0x4000, -0x4000])]),
+    ];
+    let bytes = program(&zones);
+    let read = dwp::read(&bytes).unwrap();
+    assert_eq!(&read[0].decode().unwrap().left[..], &[0.5, -0.5, 0.25]);
+    assert_eq!(&read[1].decode().unwrap().left[..], &[0.5, -0.5]);
+    assert_eq!(&read[2].decode().unwrap().left[..], &[0.5, -0.5]);
+}
+
+/// WL Studio: a bank whose first program is empty plays its first one with zones.
+#[test]
+fn the_first_program_with_zones_counts() {
+    let empty = program(&[]);
+    let full = program(&[zone(&[record(0x1F6, b"C:\\Kits\\G\xFCn.wav")])]);
+    let bank = [&empty[..], &full[8..]].concat();
+    let zones = dwp::read(&bank).unwrap();
+    assert_eq!(zones[0].file.as_deref(), Some("Gün.wav"));
+    assert_eq!(dwp::paths(&bank), ["C:\\Kits\\Gün.wav"]);
 }
 
 #[test]

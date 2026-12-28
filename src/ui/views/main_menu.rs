@@ -159,10 +159,10 @@ pub fn sounds_start_question(why: String) -> Nav {
 /// Where to install the sound library from, after `why` (none for SETTINGS `Install sound library…`): `ZIP file…`
 /// (the extra choice), `Folder…` (yes) or `Cancel`, tagged [`SOUNDS_TAG`].
 pub fn sounds_question(why: Option<String>) -> Nav {
-    let zip = format!("honeydew-v{}-sounds.zip", env!("CARGO_PKG_VERSION"));
-    let how = format!(
-        "Install it from the sounds ZIP of a release ({zip}) or the content folder of a full download."
-    );
+    // WL Studio's releases have no sounds ZIP of their own: Honeydew's is the one there is.
+    let how = "Install it from the sounds ZIP of a Honeydew release (honeydew-v0.5.6-sounds.zip) or the content \
+               folder of a full download."
+        .to_owned();
     Nav::Open(Overlay::Message {
         tag: SOUNDS_TAG,
         lines: why.into_iter().chain([how]).collect(),
@@ -184,6 +184,7 @@ pub fn sounds_download_question() -> Nav {
     let lines = vec![
         "Download the sound library?".into(),
         format!("About {mb} MB of instruments, kits and loops."),
+        "Without Wi-Fi it uses your mobile data.".into(),
         "You can download or remove it later in SETTINGS.".into(),
     ];
     message(SOUNDS_DOWNLOAD_TAG, lines, "Download", "Later")
@@ -304,6 +305,10 @@ pub fn show(
     settings.plugins = cfg!(plugin_host);
     settings.install = cfg!(not(target_arch = "wasm32"));
     settings.orientation = cfg!(target_os = "android");
+    #[cfg(desktop)]
+    {
+        settings.library = Some(true);
+    }
     #[cfg(target_os = "android")]
     if *tab == MenuTab::Settings {
         settings.library = Some(crate::android::all_files_access());
@@ -323,7 +328,13 @@ pub fn show(
         nav = Some(Nav::Open(Overlay::Credits));
     }
     if settings.take_install_sounds() {
-        nav = Some(sounds_question(None));
+        // WL Studio: `Download` first; before, only a file was asked for, which nobody had.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mb = crate::content::install::SHIPPED_MB.trim();
+            let why = format!("About {mb} MB of instruments, kits and loops.");
+            nav = Some(sounds_start_question(why));
+        }
     }
     #[cfg(target_os = "android")]
     if settings.take_sound_library_tap() {
@@ -549,56 +560,108 @@ fn plugin_folders(
     crate::plugins::rescan_folders(&settings.plugin_folders, all);
 }
 
-/// SETTINGS `Library folders` (Honeydew change, #144, #155, #165): what Android's tap and pick ask
-/// ([`library_pick`]), then the library folders follow the setting ([`library::set_library_folders`]).
-fn library_folders(tapped: bool, app: &mut AppCtx) -> Option<Nav> {
+/// SETTINGS `Library folders` and `SoundFont folder`: the folder a tap or a pick asked for ([`library_pick`]), then the
+/// library folders follow the settings ([`library::set_library_folders`]).
+fn library_folders(
+    tapped: Option<crate::ui::settings_tab::LibraryPick>,
+    app: &mut AppCtx,
+) -> Option<Nav> {
     use crate::ui::main_menu::library;
-    let nav = library_pick(tapped, app);
-    library::set_library_folders(app.files.user_dir(), &app.settings.library_folders);
+    let nav = library_pick(tapped).and_then(|(pick, path)| library_picked(pick, path, app));
+    library::set_library_folders(app.files.user_dir(), &app.settings.all_library_folders());
     nav
 }
 
-/// Android's `Library folders` button: a tap asks for All files access until the app has it, then picks a folder to
-/// add (the system's folder picker), which joins the setting unless it is the user folder, in it or holding it (a
-/// message says so, as it does why a pick has no folder).
+/// The folder picked for a tap: on Android the pick comes frames after the tap (`HoneydewActivity.openLibraryFolder`,
+/// which first asks for All files access until the app has it).
 #[cfg(target_os = "android")]
-fn library_pick(tapped: bool, app: &mut AppCtx) -> Option<Nav> {
-    use crate::android;
-    use crate::ui::main_menu::library::library_roots;
-    if tapped && android::all_files_access() {
-        android::pick_library_folder();
-    } else if tapped {
-        android::ask_all_files_access();
+fn library_pick(
+    tapped: Option<crate::ui::settings_tab::LibraryPick>,
+) -> Option<(crate::ui::settings_tab::LibraryPick, Result<String, String>)> {
+    use crate::ui::settings_tab::LibraryPick;
+    static ASKED: std::sync::Mutex<LibraryPick> = std::sync::Mutex::new(LibraryPick::Library);
+    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(pick) = tapped {
+        *asked = pick;
+        crate::android::pick_library_folder();
     }
-    let message = |line: String| {
+    Some((*asked, crate::android::take_library_folder()?))
+}
+
+/// The desktop's is the system's folder dialog.
+#[cfg(not(any(target_arch = "wasm32", mobile)))]
+fn library_pick(
+    tapped: Option<crate::ui::settings_tab::LibraryPick>,
+) -> Option<(crate::ui::settings_tab::LibraryPick, Result<String, String>)> {
+    let pick = tapped?;
+    let dir = rfd::FileDialog::new().pick_folder()?;
+    Some((pick, Ok(dir.display().to_string())))
+}
+
+#[cfg(any(target_arch = "wasm32", target_os = "ios"))]
+fn library_pick(
+    _tapped: Option<crate::ui::settings_tab::LibraryPick>,
+) -> Option<(crate::ui::settings_tab::LibraryPick, Result<String, String>)> {
+    None
+}
+
+/// The folder picked for `pick` joins the settings, unless it is the user folder, in it or holding it; a message says
+/// what is in it that WL Studio plays, or why it was not taken.
+fn library_picked(
+    pick: crate::ui::settings_tab::LibraryPick,
+    path: Result<String, String>,
+    app: &mut AppCtx,
+) -> Option<Nav> {
+    use crate::ui::main_menu::library::{library_roots, playable};
+    use crate::ui::settings_tab::LibraryPick;
+    let message = |lines: Vec<String>| {
         Some(Nav::Open(Overlay::Message {
             tag: "main_menu_library",
-            lines: vec![line],
+            lines,
             confirm: None,
             extra: None,
         }))
     };
-    match android::take_library_folder()? {
-        Ok(path) if library_roots(app.files.user_dir(), std::slice::from_ref(&path)).is_empty() => {
-            message(format!(
-                "{path} is {}'s own folder, or holds it.",
-                crate::APP_NAME
-            ))
-        }
-        Ok(path) => {
-            if !app.settings.library_folders.contains(&path) {
-                app.settings.library_folders.push(path);
-            }
-            None
-        }
-        Err(err) => message(err),
+    let path = match path {
+        Ok(path) => path,
+        Err(err) => return message(vec![err]),
+    };
+    if library_roots(app.files.user_dir(), std::slice::from_ref(&path)).is_empty() {
+        return message(vec![format!(
+            "{path} is {}'s own folder, or holds it.",
+            crate::APP_NAME
+        )]);
     }
-}
-
-/// Elsewhere the library folders are never added.
-#[cfg(not(target_os = "android"))]
-fn library_pick(_tapped: bool, _app: &mut AppCtx) -> Option<Nav> {
-    None
+    let found = playable(std::path::Path::new(&path));
+    match pick {
+        LibraryPick::SoundFonts => app.settings.soundfont_folder.clone_from(&path),
+        LibraryPick::Library if !app.settings.library_folders.contains(&path) => {
+            app.settings.library_folders.push(path.clone());
+        }
+        LibraryPick::Library => {}
+    }
+    let mut lines = vec![format!("Added: {path}")];
+    match (pick, found.soundfonts, found.all()) {
+        (_, _, 0) => lines.push("No file WL Studio plays is in it yet.".into()),
+        (LibraryPick::SoundFonts, 0, _) => lines.push("No .sf2 or .sfz file is in it yet.".into()),
+        _ => {
+            lines.push(format!(
+                "{} samples, {} SoundFonts, {} .dwp programs",
+                found.samples, found.soundfonts, found.programs
+            ));
+            lines.push("They are under My Files in the pickers.".into());
+        }
+    }
+    if found.plugins > 0 {
+        lines.push(match cfg!(plugin_host) {
+            true => "Its VST plugins: add the folder under Plugin folders too.".into(),
+            false => "Its VST plugins are made for Windows: a phone can't run them.".into(),
+        });
+    }
+    if found.kontakt > 0 {
+        lines.push("Kontakt libraries (.nki) only open in Kontakt itself.".into());
+    }
+    message(lines)
 }
 
 #[cfg(test)]

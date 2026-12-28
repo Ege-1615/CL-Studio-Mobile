@@ -25,7 +25,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::event::EventReader;
-use super::{Event, Value, id};
+use super::{Event, Value, id, natives};
 use crate::content::Factory;
 use crate::smf::gm;
 use crate::song::plugin::{PLUGIN_EFFECT, PLUGIN_INSTRUMENT, PluginRef};
@@ -51,12 +51,24 @@ pub struct SampleRef {
     pub zone: Option<(u8, u8)>,
 }
 
+/// A channel of one of FL's own plugins (WL Studio, [`natives::generator`]), which the caller fills in with its files.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NativeRef {
+    /// The song channel.
+    pub channel: usize,
+    /// FL's plugin.
+    pub plugin: String,
+    pub generator: natives::Generator,
+}
+
 /// A project read.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Imported {
     pub song: Song,
     /// The Sampler channels with a sample to find. Each is a DW Sampler with nothing loaded yet.
     pub samples: Vec<SampleRef>,
+    /// The channels of FL's own plugins that play files, for the caller to find (WL Studio).
+    pub natives: Vec<NativeRef>,
     /// The summary's lines: plugins replaced, effects kept or dropped, what an older version skipped.
     pub notices: Vec<String>,
     /// The FL version that saved it (`""` when the file does not say).
@@ -113,13 +125,14 @@ pub fn import(bytes: &[u8], factory: &Factory) -> Result<Imported, String> {
     if major.is_some_and(|m| m >= 9) {
         built.automation();
     }
-    let (channels, samples) = built.instruments(factory, &mut notices);
+    let (channels, samples, natives) = built.instruments(factory, &mut notices);
     if major.is_some_and(|m| m >= 9) {
         built.effects(&channels, &mut notices);
     }
     Ok(Imported {
         song,
         samples,
+        natives,
         notices,
         version,
     })
@@ -265,8 +278,12 @@ struct Effect {
     name: String,
     /// A wrapped third-party plugin's wrapper state ([`super::wrapper`]).
     wrapper: Option<Vec<u8>>,
-    /// FL's own effect as Lemon Studio's ([`lemon_of`]).
-    lemon: Option<(u16, Option<Vec<f32>>)>,
+    /// FL's name of the plugin, whatever the slot is called.
+    plugin: String,
+    /// Its saved state.
+    state: Option<Vec<u8>>,
+    /// Its slot, 0 to 9.
+    slot: u16,
 }
 
 /// What the event stream holds.
@@ -284,6 +301,8 @@ struct Project {
     /// Automation channel → the targets it drives.
     links: Vec<(u16, u32)>,
     effects: Vec<Effect>,
+    /// The mixer's own params (event 225), as (channel word, param, value): slots switched off, insert volumes.
+    mixer: Vec<(u16, u8, i32)>,
     /// What a record layout could not read.
     unread: Vec<String>,
     /// The Layers that are key splits ([`Project::splits`]), and their children that have no notes of their own.
@@ -307,6 +326,28 @@ struct Pending {
     display: Option<String>,
     state: Option<Vec<u8>>,
     insert: Option<i32>,
+    /// The slot its window record names.
+    slot: Option<u16>,
+}
+
+impl Pending {
+    /// The effect it is, on mixer insert `insert` and in slot `slot` unless its window record names others.
+    fn effect(self, insert: i32, slot: u16) -> Option<Effect> {
+        if self.name.is_empty() {
+            return None;
+        }
+        let wrapped = self.name == super::wrapper::WRAPPER;
+        let wrapper = self.state.clone().filter(|_| wrapped);
+        let inner = wrapper.as_deref().and_then(wrapper_name);
+        Some(Effect {
+            insert: self.insert.unwrap_or(insert),
+            plugin: inner.clone().unwrap_or_else(|| self.name.clone()),
+            name: inner.or(self.display).unwrap_or(self.name),
+            wrapper,
+            state: self.state,
+            slot: self.slot.unwrap_or(slot),
+        })
+    }
 }
 
 impl Project {
@@ -395,36 +436,37 @@ impl Project {
                     region = Region::Mixer;
                     match e.id {
                         id::MX_SLOT => {
-                            if let Some(plugin) = pending.take().filter(|p| !p.name.is_empty()) {
-                                let name = match plugin.name.as_str() {
-                                    "Fruity Wrapper" => {
-                                        plugin.state.as_deref().and_then(wrapper_name)
-                                    }
-                                    _ => None,
-                                };
-                                let wrapper = (plugin.name == super::wrapper::WRAPPER)
-                                    .then(|| plugin.state.clone())
-                                    .flatten();
-                                let lemon = lemon_of(&plugin.name, plugin.state.as_deref());
-                                let name = name.or(plugin.display).unwrap_or(plugin.name);
-                                p.effects.push(Effect {
-                                    insert: plugin.insert.unwrap_or(insert),
-                                    name,
-                                    wrapper,
-                                    lemon,
-                                });
-                            }
+                            let done = pending.take();
+                            p.effects
+                                .extend(done.and_then(|d| d.effect(insert, int(e) as u16)));
                         }
-                        id::MX_OUTPUT => insert += 1,
+                        // FL 11 and older end a slot with the next one's plugin, or the insert.
+                        id::MX_ROUTES | id::MX_OUTPUT => {
+                            p.effects
+                                .extend(pending.take().and_then(|d| d.effect(insert, 0)));
+                            insert += i32::from(e.id == id::MX_OUTPUT);
+                        }
+                        id::MX_PARAMS => {
+                            let data = e.data().unwrap_or_default();
+                            let records = data.as_chunks::<12>().0.iter();
+                            p.mixer.extend(records.map(|r| {
+                                (
+                                    u16::from_le_bytes([r[6], r[7]]),
+                                    r[4],
+                                    i32::from_le_bytes([r[8], r[9], r[10], r[11]]),
+                                )
+                            }));
+                        }
                         _ => {}
                     }
                 }
                 _ if region == Region::Mixer => match e.id {
                     id::PLUGIN_NAME => {
-                        pending = Some(Pending {
+                        let done = pending.replace(Pending {
                             name: txt(e),
                             ..Pending::default()
-                        })
+                        });
+                        p.effects.extend(done.and_then(|d| d.effect(insert, 0)));
                     }
                     id::DISPLAY_NAME => {
                         if let Some(p) = &mut pending {
@@ -444,6 +486,7 @@ impl Project {
                             if flags & 0x100 != 0 {
                                 p.insert =
                                     Some(i32::from_le_bytes(r[..4].try_into().expect("4 bytes")));
+                                p.slot = Some(u16::from_le_bytes([r[4], r[5]]));
                             }
                         }
                     }
@@ -500,6 +543,37 @@ impl Project {
         shown
             .or(self.playlists.first())
             .map_or(&[], |(_, items)| items)
+    }
+}
+
+/// Mixer params: a slot's switch, a slot's mix and an insert's volume.
+const SLOT_ON: u8 = 0;
+const SLOT_MIX: u8 = 1;
+const INSERT_VOLUME: u8 = 192;
+
+impl Project {
+    /// Param `param` of mixer insert `insert`'s slot `slot`: inserts are numbered from the first one's channel word on.
+    fn mixer_param(&self, insert: i32, slot: u16, param: u8) -> Option<i32> {
+        let volumes = self.mixer.iter().filter(|m| m.1 == INSERT_VOLUME);
+        let first = volumes.map(|m| m.0 & !63).min()?;
+        let word = i32::from(first) + insert * 64 + i32::from(slot);
+        let found = (self.mixer.iter()).find(|m| i32::from(m.0) == word && m.1 == param);
+        found.map(|m| m.2)
+    }
+
+    /// Whether the effect in `insert`'s slot `slot` is heard: its switch on and its mix above 0.
+    fn slot_on(&self, insert: i32, slot: u16) -> bool {
+        let is = |param, v| self.mixer_param(insert, slot, param) == Some(v);
+        !is(SLOT_ON, 0) && !is(SLOT_MIX, 0)
+    }
+
+    /// Insert `insert`'s fader as a gain in dB: 0 at 12 800, +5.6 at its top, 16 000.
+    fn insert_db(&self, insert: i32) -> f64 {
+        let volume = self.mixer_param(insert, 0, INSERT_VOLUME).unwrap_or(12_800);
+        match volume {
+            ..=0 => -120.0,
+            v => 57.8 * (f64::from(v.min(16_000)) / 12_800.0).log10(),
+        }
     }
 }
 
@@ -607,27 +681,13 @@ impl FlChannel {
 
 /// Adds a module of `type_id` hosting `plugin` to channel `index`'s rack, after what it holds: its params come from the
 /// plugin once it runs (`plugins::adopt_params`).
-fn plugin_module(song: &mut Song, index: usize, type_id: u16, plugin: PluginRef) {
+fn plugin_module(song: &mut Song, index: usize, type_id: u16, plugin: PluginRef) -> i32 {
     let rack = &mut song.channels[index].rack;
     let id = rack.add(type_id);
     if let Some(module) = rack.get_mut(id) {
         module.file.plugin = Some(Box::new(plugin));
     }
-}
-
-/// Lemon Studio's effect for FL's own `plugin` with saved state `state`: Fruity Reeverb 2 as Lemon Reverb, Fruity
-/// Limiter as Lemon Limiter, with the params the state holds (`None` inside for a state that cannot be read).
-fn lemon_of(plugin: &str, state: Option<&[u8]>) -> Option<(u16, Option<Vec<f32>>)> {
-    use honeydew_audio::lemon;
-    let state = state.unwrap_or_default();
-    match plugin {
-        "Fruity Reeverb 2" => Some((lemon::REVERB, lemon::reverb_from_fl(state))),
-        "Fruity Limiter" => Some((
-            lemon::LIMITER,
-            (!state.is_empty()).then(|| lemon::limiter_from_fl(state)),
-        )),
-        _ => None,
-    }
+    id
 }
 
 /// The plugin name in a Fruity Wrapper state: a u32, then `(u32 id, u64 size, bytes)` records; record 54 is the name.
@@ -976,10 +1036,11 @@ impl Build<'_> {
         &mut self,
         factory: &Factory,
         notices: &mut Vec<String>,
-    ) -> (Vec<(usize, usize)>, Vec<SampleRef>) {
+    ) -> (Vec<(usize, usize)>, Vec<SampleRef>, Vec<NativeRef>) {
         let project = self.project;
         let mut pairs = Vec::new();
         let mut samples = Vec::new();
+        let mut files = Vec::new();
         for (n, ch) in project.channels.iter().enumerate() {
             let Some(&i) = self.channels.get(&ch.iid) else {
                 continue;
@@ -1028,10 +1089,19 @@ impl Build<'_> {
                 // A third-party plugin that is installed here plays itself, from its saved state.
                 _ if (ch.wrapped()).is_some_and(|p| crate::plugins::installed(&p)) => {
                     let plugin = ch.wrapped().expect("checked");
-                    plugin_module(self.song, i, PLUGIN_INSTRUMENT, plugin);
+                    let _ = plugin_module(self.song, i, PLUGIN_INSTRUMENT, plugin);
                 }
                 _ => {
                     let plugin = ch.plugin_name().unwrap_or_default();
+                    let state = ch.state.as_deref().unwrap_or_default();
+                    if let Some(generator) = natives::generator(&ch.plugin, state) {
+                        files.push(NativeRef {
+                            channel: i,
+                            plugin,
+                            generator,
+                        });
+                        continue;
+                    }
                     let loaded =
                         gm::stand_in_notes(self.song, i, &[&name, &plugin], Some(&plugin), factory);
                     notices.push(format!("{name}: {plugin} replaced by {loaded}"));
@@ -1047,7 +1117,7 @@ impl Build<'_> {
         if skipped > 0 {
             notices.push(format!("{skipped} layer channel(s) were skipped."));
         }
-        (pairs, samples)
+        (pairs, samples, files)
     }
 
     /// The effects of each channel's mixer insert, appended to its rack where Honeydew has the effect (Fruity Reeverb 2
@@ -1072,42 +1142,129 @@ impl Build<'_> {
                 .map(|&c| self.song.channels[c].name.clone())
                 .collect();
             let where_ = names.join(", ");
-            for effect in project.effects.iter().filter(|e| e.insert == insert) {
-                // A third-party plugin that is installed here runs itself, from its saved state.
-                let wrapped = effect.wrapper.as_deref().and_then(super::wrapper::decode);
-                if let Some(plugin) = wrapped.filter(crate::plugins::installed) {
-                    for &c in &channels {
-                        plugin_module(self.song, c, PLUGIN_EFFECT, plugin.clone());
-                    }
-                    continue;
+            // The insert's fader, on the channels that play through it; the master insert's on the master.
+            let db = project.insert_db(insert);
+            for &c in &channels {
+                let level = &mut self.song.channels[c].params.0[0];
+                if db.abs() > 0.05 {
+                    let now = f64::from(crate::content::kits::level_db(*level));
+                    *level = level_of(10_000.0 * 10f64.powf((now + db) / 20.0));
                 }
-                if let Some((type_id, params)) = &effect.lemon {
+            }
+            for effect in project.effects.iter().filter(|e| e.insert == insert) {
+                let on = project.slot_on(insert, effect.slot);
+                let mut added = Vec::new();
+                let native = effect.native(self.song.tempo_bpm);
+                // A third-party plugin that is installed here runs itself, from its saved state.
+                let wrapped = (effect.wrapper.as_deref().filter(|_| native.is_none()))
+                    .and_then(super::wrapper::decode);
+                let installed = wrapped.as_ref().is_some_and(crate::plugins::installed);
+                let mut add = |song: &mut Song, type_id: u16, params: &[(usize, f32)]| {
                     for &c in &channels {
-                        let rack = &mut self.song.channels[c].rack;
-                        let id = rack.add(*type_id);
-                        if let (Some(module), Some(params)) = (rack.get_mut(id), params) {
-                            module.params.clone_from(params);
+                        let rack = &mut song.channels[c].rack;
+                        let id = rack.add(type_id);
+                        if let Some(module) = rack.get_mut(id) {
+                            for &(k, v) in params {
+                                if let Some(param) = module.params.get_mut(k) {
+                                    *param = v;
+                                }
+                            }
+                        }
+                        added.push((c, id));
+                    }
+                };
+                let ours = |id: u16| crate::params::module_spec(id).map_or("", |s| s.display_name);
+                match (native, wrapped) {
+                    (Some(natives::Slot::Plugin(plugin)), _) => {
+                        for &c in &channels {
+                            let id = plugin_module(self.song, c, PLUGIN_EFFECT, (*plugin).clone());
+                            added.push((c, id));
                         }
                     }
-                    if params.is_none() {
-                        let ours =
-                            crate::params::module_spec(*type_id).map_or("", |s| s.display_name);
+                    (Some(natives::Slot::Module(id, params)), _) => {
+                        add(self.song, id, &params);
+                        if params.is_empty() {
+                            notices.push(format!(
+                                "{where_}: {} as {} at its default settings",
+                                effect.name,
+                                ours(id)
+                            ));
+                        }
+                    }
+                    (Some(natives::Slot::Off(id)), _) => {
+                        add(self.song, id, &[(0, 0.0)]);
                         notices.push(format!(
-                            "{where_}: {} as {ours} at its default settings",
-                            effect.name
+                            "{where_}: {} as {}, switched off: its settings can't be read",
+                            effect.name,
+                            ours(id)
                         ));
                     }
-                    continue;
-                }
-                match effect_of(&effect.name) {
-                    Some((type_id, ours)) => {
+                    (Some(natives::Slot::Silent), _) => {}
+                    (None, Some(plugin)) if installed => {
                         for &c in &channels {
-                            self.song.channels[c].rack.add(type_id);
+                            let id = plugin_module(self.song, c, PLUGIN_EFFECT, plugin.clone());
+                            added.push((c, id));
                         }
-                        notices.push(format!("{where_}: {} as {ours}", effect.name));
                     }
-                    None => notices.push(format!("{where_}: {} dropped", effect.name)),
+                    (None, plugin) => match (effect_of(&effect.name), plugin) {
+                        (Some((type_id, ours)), _) => {
+                            add(self.song, type_id, &[]);
+                            notices.push(format!("{where_}: {} as {ours}", effect.name));
+                        }
+                        // It keeps its place and its settings, for where it is installed; here the sound passes.
+                        (None, Some(plugin)) if !plugin.name.is_empty() => {
+                            for &c in &channels {
+                                let id = plugin_module(self.song, c, PLUGIN_EFFECT, plugin.clone());
+                                added.push((c, id));
+                            }
+                            notices.push(format!(
+                                "{where_}: {} isn't installed here, the sound passes it by",
+                                effect.name
+                            ));
+                        }
+                        (None, _) => notices.push(format!("{where_}: {} dropped", effect.name)),
+                    },
                 }
+                // The slot's mix, where the effect has a dry and a wet level of its own.
+                let mix = project.mixer_param(insert, effect.slot, SLOT_MIX);
+                let mix = mix.map_or(1.0, |v| (v as f32 / 12_800.0).clamp(0.0, 1.0));
+                for &(c, id) in added.iter().filter(|_| mix < 1.0) {
+                    let Some(module) = self.song.channels[c].rack.get_mut(id) else {
+                        continue;
+                    };
+                    match module.type_id {
+                        honeydew_audio::lemon::REVERB => {
+                            module.params[11] = 0.8 * (1.0 - mix) + module.params[11] * mix;
+                            module.params[13] *= mix;
+                        }
+                        18 => module.params[4] *= mix,
+                        _ => {}
+                    }
+                }
+                for (c, id) in added.into_iter().filter(|_| !on) {
+                    let module = self.song.channels[c].rack.get_mut(id);
+                    if let Some(enable) = module.and_then(|m| m.params.first_mut()) {
+                        *enable = 0.0;
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Effect {
+    /// What it becomes when it is one of FL's own, saved as itself or, by FL 12 and older, through the wrapper.
+    fn native(&self, bpm: f64) -> Option<natives::Slot> {
+        let state = self.state.as_deref().unwrap_or_default();
+        match &self.wrapper {
+            None => natives::effect(&self.plugin, state, bpm),
+            Some(wrapper) => {
+                let records = super::wrapper::Records::parse(wrapper)?;
+                let state = records.get(super::wrapper::rec::STATE)?;
+                let own = state.starts_with(&[0xF7, 0xFF, 0xFF, 0xFF]);
+                // Not another maker's of a plain name ("Filter").
+                let fruity = self.plugin.to_lowercase().starts_with("fruity ");
+                (own && fruity).then(|| natives::effect(&self.plugin, state, bpm))?
             }
         }
     }
@@ -1192,9 +1349,9 @@ fn hue(bgr: u32) -> Option<f32> {
     Some(h / 6.0)
 }
 
-/// FL effects by name word, and ours: what a mixer insert's effect becomes.
+/// Effects by name word, and ours: what one that isn't installed here becomes where its place in the sound is better kept
+/// than left empty. Not the ones a guess would make worse (distortion, dynamics, filters).
 const EFFECTS: &[(&[&str], u16, &str)] = &[
-    (&["multiband"], 36, "Multiband Compressor"),
     (
         &["reverb", "reeverb", "verb", "room", "hall", "plate"],
         35,
@@ -1202,39 +1359,8 @@ const EFFECTS: &[(&[&str], u16, &str)] = &[
     ),
     (&["delay", "echo"], 18, "Tape Delay"),
     (&["chorus"], 11, "Chorus"),
-    (&["flanger", "flangus"], 13, "Flanger"),
+    (&["flanger"], 13, "Flanger"),
     (&["phaser"], 14, "Phaser"),
-    (
-        &["limiter", "maximus", "clipper", "soundgoodizer"],
-        28,
-        "Limiter",
-    ),
-    (&["compressor", "compress", "comp"], 8, "Compressor"),
-    (&["graphic"], 7, "Graphic EQ"),
-    (&["eq", "equo", "equalizer", "parametric"], 3, "Equalizer"),
-    (&["filter", "philter"], 9, "Filter"),
-    (&["waveshaper"], 41, "Waveshaper"),
-    (
-        &[
-            "distortion",
-            "distort",
-            "overdrive",
-            "dist",
-            "distructor",
-            "saturator",
-            "bitcrusher",
-            "crusher",
-        ],
-        6,
-        "Distortion",
-    ),
-    (
-        &["stereo", "enhancer", "shaper", "widener"],
-        15,
-        "Stereoizer",
-    ),
-    (&["gate"], 27, "Gate"),
-    (&["tremolo", "panomatic"], 46, "Tremolo"),
 ];
 
 /// Our effect for FL effect `name`, `None` when Honeydew has none like it.

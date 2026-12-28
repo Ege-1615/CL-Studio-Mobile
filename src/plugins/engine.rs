@@ -155,6 +155,8 @@ pub(crate) struct ParamShared {
 struct Rest {
     /// Off in a render, which leaves out nothing.
     allowed: bool,
+    /// One of the built-in plugins, which are known to stay silent: it rests with `Smooth sound` off too.
+    ours: bool,
     /// The frames it has been silent for.
     silent: u64,
 }
@@ -165,7 +167,7 @@ impl Rest {
 
     fn rests(&self, params: &ParamShared, rate: u32) -> bool {
         self.allowed
-            && honeydew_audio::ahead::on()
+            && (self.ours || honeydew_audio::ahead::on())
             && self.silent > Self::AFTER * u64::from(rate)
             && !params.any.load(Ordering::Relaxed)
             && !params.awake.load(Ordering::Relaxed)
@@ -458,8 +460,8 @@ impl PluginInstrument {
     }
 
     /// Lets it rest while it is silent ([`Rest`]).
-    pub(crate) fn resting(mut self, allowed: bool) -> Self {
-        self.rest.allowed = allowed;
+    pub(crate) fn resting(mut self, allowed: bool, ours: bool) -> Self {
+        (self.rest.allowed, self.rest.ours) = (allowed, ours);
         self
     }
 
@@ -651,8 +653,8 @@ impl PluginEffect {
     }
 
     /// Lets it rest while it is silent ([`Rest`]).
-    pub(crate) fn resting(mut self, allowed: bool) -> Self {
-        self.rest.allowed = allowed;
+    pub(crate) fn resting(mut self, allowed: bool, ours: bool) -> Self {
+        (self.rest.allowed, self.rest.ours) = (allowed, ours);
         self
     }
 }
@@ -860,6 +862,7 @@ mod wait_tests {
         let params = ParamShared::new(&[0.5]);
         let mut rest = Rest {
             allowed: true,
+            ours: false,
             silent: 0,
         };
         rest.heard(&[0.0; 512], &[0.0; 512]);
@@ -876,6 +879,7 @@ mod wait_tests {
         assert!(!rest.rests(&params, 48_000), "it sounded");
         rest = Rest {
             allowed: false,
+            ours: true,
             silent: 5 * 48_000,
         };
         assert!(!rest.rests(&params, 48_000), "never in a render");

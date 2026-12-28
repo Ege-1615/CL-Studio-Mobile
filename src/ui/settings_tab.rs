@@ -208,6 +208,10 @@ enum Kind {
     LibraryFolders,
     /// `Remove a library folder`: a full-width light button, enabled while there are some, opening their list.
     RemoveLibraryFolder,
+    /// WL Studio: the SoundFont folder's name (the label) and `Choose folder`.
+    SoundFontFolder,
+    /// `Forget the SoundFont folder`: a full-width light button, enabled while there is one.
+    ForgetSoundFontFolder,
     /// A Honeydew change (#190): `Sound library` and `Download`, or `Remove` while it is installed ([`SettingsTab::sound_library`],
     /// [`SettingsTab::take_sound_library_tap`]).
     SoundLibrary,
@@ -242,11 +246,23 @@ const INSTALL_ROWS: [Row; 2] = [
 
 /// Honeydew change (#144, #155, #165): the library folder rows, before `Advanced:` on Android
 /// ([`SettingsTab::library`]).
-const LIBRARY_ROWS: [Row; 3] = [
+const LIBRARY_ROWS: [Row; 6] = [
     row("Library folders:", Kind::Header),
     row("Library folders", Kind::LibraryFolders),
     row("Remove a library folder", Kind::RemoveLibraryFolder),
+    row("SoundFont folder:", Kind::Header),
+    row("SoundFont folder", Kind::SoundFontFolder),
+    row("Forget the SoundFont folder", Kind::ForgetSoundFontFolder),
 ];
+
+/// The folder a tap in the library rows asks for ([`SettingsTab::take_library_tap`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LibraryPick {
+    /// One more library folder.
+    Library,
+    /// The SoundFont folder.
+    SoundFonts,
+}
 /// The note above the library folders' list, which `Remove a library folder` opens.
 const REMOVE_LIBRARY_FOLDER: &str = "Remove from the library";
 
@@ -497,7 +513,7 @@ pub struct SettingsTab {
     /// current.
     pub library: Option<bool>,
     /// `Library folders`' button was tapped, until [`Self::take_library_tap`].
-    library_tap: bool,
+    library_tap: Option<LibraryPick>,
     /// The `Sound library` row shows (Android), and whether the library is installed. The caller keeps it current.
     pub sound_library: Option<bool>,
     /// `Sound library`'s button was tapped, until [`Self::take_sound_library_tap`].
@@ -570,7 +586,7 @@ impl SettingsTab {
 
     /// Whether `Library folders`' button was tapped since the last call, once a tap: the app asks for the access, or
     /// picks a folder to add once it has it.
-    pub fn take_library_tap(&mut self) -> bool {
+    pub fn take_library_tap(&mut self) -> Option<LibraryPick> {
         std::mem::take(&mut self.library_tap)
     }
 
@@ -1233,7 +1249,7 @@ impl SettingsTab {
                     .collect();
                 let folders = match (access, names.is_empty()) {
                     (false, _) => "Needs All files access".to_owned(),
-                    (true, true) => "Folders anywhere on the phone".to_owned(),
+                    (true, true) => "Samples, SoundFonts, .dwp libraries, anywhere".to_owned(),
                     (true, false) => names.join(", "),
                 };
                 let (room, size) = (before(button_rect), FontSize::Pt10.points() as u8);
@@ -1247,7 +1263,42 @@ impl SettingsTab {
                     text,
                 );
                 let button = if access { "Add folder" } else { "Allow access" };
-                self.library_tap |= light_button(ui, button_rect, button, true);
+                if light_button(ui, button_rect, button, true) {
+                    self.library_tap = Some(LibraryPick::Library);
+                }
+            }
+            Kind::SoundFontFolder => {
+                let access = self.library == Some(true);
+                let folder = match (access, s.soundfont_folder.as_str()) {
+                    (false, _) => "Needs All files access",
+                    (true, "") => "The folder of your .sf2 and .sfz files",
+                    (true, folder) => folder,
+                };
+                let (room, size) = (before(button_rect), FontSize::Pt10.points() as u8);
+                shrink(
+                    ui.painter(),
+                    m,
+                    room,
+                    Align2::LEFT_CENTER,
+                    crate::i18n::tr(folder),
+                    size,
+                    text,
+                );
+                let button = if access {
+                    "Choose folder"
+                } else {
+                    "Allow access"
+                };
+                if light_button(ui, button_rect, button, true) {
+                    self.library_tap = Some(LibraryPick::SoundFonts);
+                }
+            }
+            Kind::ForgetSoundFontFolder => {
+                let rect = Rect::from_center_size(r.center(), vec2(r.width(), m.u(BUTTON_H)));
+                let some = !s.soundfont_folder.is_empty();
+                if light_button(ui, rect, row.label, some) && some {
+                    s.soundfont_folder.clear();
+                }
             }
             Kind::RemoveLibraryFolder => {
                 let rect = Rect::from_center_size(r.center(), vec2(r.width(), m.u(BUTTON_H)));

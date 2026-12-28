@@ -123,7 +123,8 @@ impl Zone {
     }
 }
 
-/// 0x1F7: the embedded audio's shape.
+/// 0x1F7: the embedded audio's shape. `frames` and `channels` can be 0 in a program an older DirectWave wrote (WL
+/// Studio): the audio then says itself.
 #[derive(Clone, Copy, Debug)]
 struct Format {
     frames: u64,
@@ -131,12 +132,52 @@ struct Format {
     rate: f32,
 }
 
+impl Format {
+    /// The most frames the audio plays: all of it where none are given.
+    fn limit(&self) -> usize {
+        match self.frames {
+            0 => usize::MAX,
+            n => usize::try_from(n).unwrap_or(usize::MAX),
+        }
+    }
+
+    /// Bytes a sample of the PCM `bytes` with `lead_in` frames before its own: 2 (16-bit), 3 (24-bit) or 4 (`f32`).
+    fn width(&self, bytes: usize, lead_in: u32) -> usize {
+        let channels = u64::from(self.channels.max(1));
+        let all = (self.frames.saturating_add(lead_in.into())).saturating_mul(channels);
+        let own = self.frames.saturating_mul(channels);
+        // Whole frames, the lead-in counted or not.
+        let bytes = bytes as u64;
+        let exact = [all, own].into_iter().find(|n| *n > 0 && bytes == 3 * n);
+        match exact {
+            Some(_) => 3,
+            None if own > 0 && bytes / own >= 4 => 4,
+            None => 2,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Embedded<'a> {
-    /// 0x205: interleaved PCM, 16-bit LE below 4 bytes per sample, else `f32`.
+    /// 0x205: interleaved PCM ([`Format::width`]).
     Pcm(&'a [u8]),
-    /// 0x206: a FLAC stream, with or without a leading `u64` length.
-    Flac(&'a [u8]),
+    /// 0x206, or a whole audio file in 0x205: a FLAC stream, or another file `decode` knows (WAV, Ogg, MP3).
+    File(&'a [u8]),
+}
+
+/// The whole audio file `bytes` hold, with or without a leading `u64` length.
+fn whole_file(bytes: &[u8]) -> Option<&[u8]> {
+    let known = |b: &&[u8]| {
+        [&b"fLaC"[..], b"OggS", b"ID3", b"wvpk"]
+            .iter()
+            .any(|magic| b.starts_with(magic))
+            || (b.starts_with(b"RIFF") && b.get(8..12) == Some(b"WAVE"))
+            || (b.starts_with(b"FORM") && b.get(8..11) == Some(b"AIF"))
+    };
+    [Some(bytes), bytes.get(8..)]
+        .into_iter()
+        .flatten()
+        .find(known)
 }
 
 /// A `.dwp` zone as stored: its params, the file name its 0x1F6 path ends in, and any embedded audio (which wins
@@ -171,20 +212,12 @@ impl DwpZone<'_> {
     /// [`Self::decode`], `None` when the stream holds more than `max_frames` frames (lead-in included).
     pub fn decode_with_limit(&self, max_frames: usize) -> Option<SampleData> {
         let mut sample = match self.audio? {
-            Embedded::Flac(bytes) => {
-                let stream = if bytes.starts_with(b"fLaC") {
-                    bytes
-                } else {
-                    bytes.get(8..)?
-                };
-                decode_with_limit(stream, max_frames).ok()?
-            }
+            Embedded::File(bytes) => decode_with_limit(bytes, max_frames).ok()?,
             Embedded::Pcm(bytes) => pcm(bytes, self.format?, self.lead_in, max_frames)?,
         };
         let start = (self.lead_in as usize).min(sample.frames());
         let end = self.format.map_or(sample.frames(), |f| {
-            let frames = usize::try_from(f.frames).unwrap_or(usize::MAX);
-            sample.frames().min(start.saturating_add(frames))
+            sample.frames().min(start.saturating_add(f.limit()))
         });
         if start == end {
             return None;
@@ -202,14 +235,12 @@ impl DwpZone<'_> {
     /// from disk as a voice plays them ([`crate::stream`]). `None` for a file zone, or audio that cannot stream.
     pub fn source(&self, bytes: &[u8], path: &Path) -> Option<Source> {
         let offset = |slice: &[u8]| (slice.as_ptr() as usize).checked_sub(bytes.as_ptr() as usize);
-        let limit = self.format.map_or(usize::MAX, |f| f.frames as usize);
+        let limit = self.format.map_or(usize::MAX, |f| f.limit());
         match self.audio? {
-            Embedded::Flac(data) => {
-                let stream = if data.starts_with(b"fLaC") {
-                    data
-                } else {
-                    data.get(8..)?
-                };
+            Embedded::File(stream) => {
+                if !stream.starts_with(b"fLaC") {
+                    return None;
+                }
                 let start = offset(stream)? as u64;
                 let end = start + stream.len() as u64;
                 Source::flac(path, start, end, u64::from(self.lead_in), limit)
@@ -217,9 +248,8 @@ impl DwpZone<'_> {
             Embedded::Pcm(data) => {
                 // As `pcm` reads it.
                 let format = self.format?;
-                let channels = format.channels as usize;
-                let wide = data.len() as u64 / (format.frames * channels as u64) >= 4;
-                let width = if wide { 4 } else { 2 };
+                let channels = format.channels.max(1) as usize;
+                let width = format.width(data.len(), self.lead_in);
                 let rate = format.rate.round();
                 if !(1.0..=u32::MAX as f32).contains(&rate) {
                     return None;
@@ -231,11 +261,11 @@ impl DwpZone<'_> {
                     offset: (offset(data)? + start * width * channels) as u64,
                     channels: channels as u16,
                     width: width as u8,
-                    float: wide,
+                    float: width == 4,
                 };
                 (1..=MAX_FRAMES)
                     .contains(&frames)
-                    .then(|| Source::pcm(path, layout, rate as u32, channels == 2, frames))
+                    .then(|| Source::pcm(path, layout, rate as u32, channels > 1, frames))
             }
         }
     }
@@ -243,26 +273,22 @@ impl DwpZone<'_> {
 
 /// Interleaved PCM: the lead-in and 0x1F7's frames at most, `None` when that is more than `max_frames`.
 fn pcm(bytes: &[u8], format: Format, lead_in: u32, max_frames: usize) -> Option<SampleData> {
-    let channels = format.channels as usize;
-    let wide = bytes.len() as u64 / (format.frames * channels as u64) >= 4;
-    let width = if wide { 4 } else { 2 };
+    let channels = format.channels.max(1) as usize;
+    let width = format.width(bytes.len(), lead_in);
     let rate = format.rate.round();
     if !(1.0..=u32::MAX as f32).contains(&rate) {
         return None;
     }
-    let wanted = u64::from(lead_in) + format.frames;
     let frames = bytes
         .chunks_exact(width * channels)
-        .take(usize::try_from(wanted).unwrap_or(usize::MAX));
+        .take((lead_in as usize).saturating_add(format.limit()));
     if frames.len() > max_frames {
         return None;
     }
-    let value = |b: &[u8]| {
-        if wide {
-            float_sample(f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        } else {
-            f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0
-        }
+    let value = |b: &[u8]| match width {
+        4 => float_sample(f32::from_le_bytes([b[0], b[1], b[2], b[3]])),
+        3 => (i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8) as f32 / 8_388_608.0,
+        _ => f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0,
     };
     let channel = |c: usize| -> std::sync::Arc<[f32]> {
         frames
@@ -273,7 +299,7 @@ fn pcm(bytes: &[u8], format: Format, lead_in: u32, max_frames: usize) -> Option<
     let left = channel(0);
     (!left.is_empty()).then(|| SampleData {
         sample_rate: rate as u32,
-        right: (channels == 2).then(|| channel(1)),
+        right: (channels > 1).then(|| channel(1)),
         left,
         meta: Default::default(),
     })
@@ -309,19 +335,54 @@ fn records(mut bytes: &[u8]) -> impl Iterator<Item = (u32, &[u8])> {
 }
 
 /// The zones of a `.dwp` (`"DwPr"`, `u32` version, records): tag 1's tag-3 records, up to its tag 2. Tags 0x64 and
-/// 0x66–0x6E are ignored. A zone whose 0x1F7 is bad, or that has neither a file name nor embedded audio, is left out.
+/// 0x66–0x6E are ignored. A zone that has neither a file name nor embedded audio is left out.
 /// `None` when the bytes are not a program.
-// Any version is read (37 and 38 are known); the first tag-1 program counts.
+// Any version is read (37 and 38 are known); the first tag-1 program with zones counts (WL Studio): a bank saved from
+// another slot than its first has empty programs before it.
 pub fn read(bytes: &[u8]) -> Option<Vec<DwpZone<'_>>> {
     if !bytes.starts_with(b"DwPr") {
         return None;
     }
-    let program = records(bytes.get(8..)?).find(|(tag, _)| *tag == 1);
-    let records = program.into_iter().flat_map(|(_, data)| records(data));
-    let zones = records
-        .take_while(|(tag, _)| *tag != 2)
-        .filter(|(tag, _)| *tag == 3);
-    Some(zones.filter_map(|(_, data)| zone(data)).collect())
+    let programs = records(bytes.get(8..)?).filter(|(tag, _)| *tag == 1);
+    let mut found = programs.map(|(_, program)| {
+        let zones = records(program).take_while(|(tag, _)| *tag != 2);
+        let zones = zones.filter(|(tag, _)| *tag == 3);
+        zones.filter_map(|(_, data)| zone(data)).collect::<Vec<_>>()
+    });
+    Some(found.find(|zones| !zones.is_empty()).unwrap_or_default())
+}
+
+/// The files the zones of the program `bytes` play, by their whole stored paths (WL Studio): none for a zone that holds
+/// its audio.
+pub fn paths(bytes: &[u8]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for (_, program) in records(bytes.get(8..).unwrap_or_default()).filter(|(tag, _)| *tag == 1) {
+        for (_, zone) in records(program).filter(|(tag, _)| *tag == 3) {
+            let fields: Vec<_> = records(zone).collect();
+            let held = fields
+                .iter()
+                .any(|(tag, d)| matches!(tag, 0x205 | 0x206) && !d.is_empty());
+            let path = fields
+                .iter()
+                .find(|(tag, _)| *tag == 0x1F6)
+                .filter(|_| !held);
+            let path = path.map(|(_, d)| d.split(|&b| b == 0).next().unwrap_or_default());
+            let path = path.map(text).unwrap_or_default();
+            if !path.is_empty() && !found.contains(&path) {
+                found.push(path);
+            }
+        }
+        if !found.is_empty() {
+            break;
+        }
+    }
+    found
+}
+
+/// A stored name: UTF-8, or the 8-bit characters of an older Windows.
+fn text(bytes: &[u8]) -> String {
+    let plain = || bytes.iter().map(|&b| char::from(b)).collect();
+    std::str::from_utf8(bytes).map_or_else(|_| plain(), str::to_owned)
 }
 
 fn zone(data: &[u8]) -> Option<DwpZone<'_>> {
@@ -355,8 +416,7 @@ fn zone(data: &[u8]) -> Option<DwpZone<'_>> {
                     .rsplit(|&b| b == b'\\' || b == b'/')
                     .next()
                     .unwrap_or_default();
-                z.file = Some(String::from_utf8_lossy(name).into_owned())
-                    .filter(|name| !matches!(name.as_str(), "" | "." | ".."));
+                z.file = Some(text(name)).filter(|name| !matches!(name.as_str(), "" | "." | ".."));
             }
             0x1F7 => {
                 let format = Format {
@@ -364,12 +424,9 @@ fn zone(data: &[u8]) -> Option<DwpZone<'_>> {
                     channels: u32_at(d, 8).unwrap_or(0),
                     rate: f32_at(d, 16).unwrap_or(0.0),
                 };
-                if !(1..=u64::from(u32::MAX)).contains(&format.frames)
-                    || !(1..=2).contains(&format.channels)
-                {
-                    return None;
-                }
-                z.format = Some(format);
+                // Nonsense is no format: a file zone plays its file all the same.
+                let sound = format.frames <= u64::from(u32::MAX) && format.channels <= 8;
+                z.format = Some(format).filter(|_| sound);
                 z.zone.loop_mode = word(d, 20).map_or(0, i32::from_le_bytes);
                 z.zone.loop_start = u32_at(d, 24).unwrap_or(0);
                 z.zone.loop_end = u32_at(d, 28).unwrap_or(0);
@@ -379,8 +436,15 @@ fn zone(data: &[u8]) -> Option<DwpZone<'_>> {
                     *value = f32_at(d, 4 * i).unwrap_or(*value);
                 }
             }
-            0x205 => z.audio = Some(Embedded::Pcm(d)),
-            0x206 => z.audio = Some(Embedded::Flac(d)),
+            0x205 | 0x206 if d.is_empty() => {}
+            0x205 => {
+                z.audio = Some(whole_file(d).map_or(Embedded::Pcm(d), Embedded::File));
+            }
+            0x206 => {
+                // Any other stream has its length before it.
+                let stream = whole_file(d).or_else(|| d.get(8..)).unwrap_or(d);
+                z.audio = Some(Embedded::File(stream));
+            }
             _ => {}
         }
     }

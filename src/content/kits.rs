@@ -58,6 +58,11 @@ pub fn level(db: f32) -> f32 {
     ((db + 60.0) / 66.0).powf(1.0 / 0.6)
 }
 
+/// The dB a Level value reads: [`level`]'s inverse.
+pub fn level_db(level: f32) -> f32 {
+    66.0 * level.max(0.0).powf(0.6) - 60.0
+}
+
 /// The kit `key` of [`KITS`] (`None` for another name, or a pad [`MIX`] lacks: a caller with a key of [`KITS`] may
 /// `.expect` it).
 pub(super) fn kit(key: &str) -> Option<DrumKit> {
