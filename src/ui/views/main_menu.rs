@@ -351,6 +351,10 @@ pub fn show(
         let folder = user.join(crate::plugins::unpack::FOLDER);
         crate::plugins::unpack::pick(folder, ui.ctx().clone());
     }
+    #[cfg(bridged)]
+    if picked == Some(crate::ui::settings_tab::PluginAction::Runtime) {
+        nav = Some(plugin_runtime_question());
+    }
     plugin_folders(picked, app.settings);
     nav = nav.or(library_folders(settings.take_library_tap(), app));
     let action = action.or(answered);
@@ -525,6 +529,34 @@ fn theme_message(lines: Vec<String>) -> Nav {
     })
 }
 
+/// SETTINGS `Windows plugin support`'s answer (`app/plugins.rs`).
+#[cfg(bridged)]
+pub const PLUGIN_RUNTIME_TAG: &str = "main_menu_plugin_runtime";
+
+/// Before the support for Windows plugins downloads, or goes (WL Studio): what it is and takes.
+#[cfg(bridged)]
+fn plugin_runtime_question() -> Nav {
+    use crate::plugins::bridge;
+    if bridge::installed() {
+        let lines = vec![
+            "Remove the Windows plugin support?".into(),
+            "Your plugin files stay where they are.".into(),
+        ];
+        return message(PLUGIN_RUNTIME_TAG, lines, "Remove", "Cancel");
+    }
+    let lines = vec![
+        "Download the Windows plugin support?".into(),
+        format!(
+            "About {} MB, and 400 MB of the phone's storage. Without Wi-Fi it uses your mobile data.",
+            bridge::MB.trim()
+        ),
+        "It runs 64-bit VST3, VST2 and CLAP plugins through Wine and Box64. It is new: some plugins will not start, and \
+         ones with a copy protection seldom do."
+            .into(),
+    ];
+    message(PLUGIN_RUNTIME_TAG, lines, "Download", "Later")
+}
+
 fn message(tag: &'static str, lines: Vec<String>, yes: &str, no: &str) -> Nav {
     Nav::Open(Overlay::Message {
         tag,
@@ -543,11 +575,11 @@ fn plugin_folders(
     use crate::ui::settings_tab::PluginAction;
     let Some(action) = action else { return };
     let all = match action {
-        PluginAction::Install => return,
+        PluginAction::Install | PluginAction::Runtime => return,
         PluginAction::Rescan => true,
         PluginAction::Forgot => false,
         PluginAction::AddFolder => {
-            #[cfg(plugin_host)]
+            #[cfg(all(plugin_host, desktop))]
             for dir in (rfd::FileDialog::new().pick_folders()).unwrap_or_default() {
                 let dir = dir.display().to_string();
                 if !settings.plugin_folders.contains(&dir) {
@@ -603,7 +635,7 @@ fn library_pick(
     let dialog = rfd::FileDialog::new();
     let dirs = match pick {
         crate::ui::settings_tab::LibraryPick::SoundFonts => vec![dialog.pick_folder()?],
-        crate::ui::settings_tab::LibraryPick::Library => dialog.pick_folders()?,
+        _ => dialog.pick_folders()?,
     };
     let dirs = dirs.iter().map(|dir| dir.display().to_string()).collect();
     Some((pick, Ok(dirs)))
@@ -658,11 +690,24 @@ fn library_picked(
                 app.settings.library_folders.push(path.clone());
             }
             LibraryPick::Library => {}
+            LibraryPick::Plugins if !app.settings.plugin_folders.contains(path) => {
+                app.settings.plugin_folders.push(path.clone());
+            }
+            LibraryPick::Plugins => {}
         }
     }
     lines.extend(added.iter().take(5).map(|path| format!("Added: {path}")));
     if added.len() > 5 {
         lines.push(format!("and {} more", added.len() - 5));
+    }
+    if pick == LibraryPick::Plugins {
+        crate::plugins::rescan_folders(&app.settings.plugin_folders, false);
+        lines.push(format!("{} plugin files in it", found.plugins));
+        lines.push(match found.plugins {
+            0 => "64-bit Windows plugins: .vst3, .dll and .clap files, not their setups.".into(),
+            _ => "They are looked at now: find them under Add module.".into(),
+        });
+        return message(lines);
     }
     match (pick, found.soundfonts, found.all()) {
         (_, _, 0) => lines.push("No file WL Studio plays is in it yet.".into()),
@@ -678,7 +723,7 @@ fn library_picked(
     if found.plugins > 0 {
         lines.push(match cfg!(plugin_host) {
             true => "Its VST plugins: add the folder under Plugin folders too.".into(),
-            false => "Its VST plugins are made for Windows: a phone can't run them.".into(),
+            false => "Its VST plugins are made for Windows: this phone can't run them.".into(),
         });
     }
     if found.kontakt > 0 {

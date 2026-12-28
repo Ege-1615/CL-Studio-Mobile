@@ -46,6 +46,13 @@ if [ -z "$base" ]; then
 fi
 # signalsmith-stretch's C++ links libc++_shared.so, which the APK has to ship beside libhoneydew.so.
 cargo ndk -t arm64-v8a -t armeabi-v7a --platform 26 --link-libcxx-shared -o "$HONEYDEW_ANDROID_BUILD_DIR/jniLibs" rustc --release --locked --lib -- -C link-arg=-Wl,-z,max-page-size=16384
+# What starts Windows plugins (tools/wine): Android runs programs only from among the app's libraries. The rest downloads.
+arm64=$HONEYDEW_ANDROID_BUILD_DIR/jniLibs/arm64-v8a
+"$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android26-clang -O2 -s -Wl,-z,max-page-size=16384 \
+    tools/wine/launcher.c -o "$arm64/libwllauncher.so"
+curl -fsSL --retry 5 -o "$arm64/libwlloader.so" \
+    "https://github.com/MysticMoonless/WL-Studio-Mobile/releases/download/$(cat tools/wine/runtime.tag)/libwlloader.so"
+echo "$(cat tools/wine/loader.sha256)  $arm64/libwlloader.so" | sha256sum -c -
 debug_keystore=$PWD/android/debug.keystore
 if [ "$variant" = debug ] && [ ! -f "$debug_keystore" ]; then
     # Keep the existing signing identity when moving it out of disposable build output.

@@ -5,6 +5,7 @@
 //! One process holds the plugins of the songs ([`load`]); one that crashes takes those with it, and the next plugin
 //! started starts another. Scans have a process of their own ([`scan`]).
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -13,8 +14,25 @@ use os_host::{Format, Library};
 use wl_bridge::client::{Bridge, Remote};
 
 /// The runtime this build works with: its release's tag, and what its folder says once it is whole.
-pub const RUNTIME: &str = "wine-1";
+pub const RUNTIME: &str = include_str!("../../tools/wine/runtime.tag").trim_ascii();
 const MARK: &str = "runtime.txt";
+/// Its file there, the SHA-256 that file must have, and its size, for the question.
+const FILE: &str = "wl-wine-arm64.7z";
+const SHA256: &str = include_str!("../../tools/wine/runtime.sha256");
+pub const MB: &str = include_str!("../../tools/wine/runtime.mb");
+
+/// The runtime's download and unpacking.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Job {
+    #[default]
+    None,
+    /// Bytes in, of how many.
+    Downloading(u64, u64),
+    Unpacking,
+    Failed(String),
+}
+
+static JOB: Mutex<(Job, bool)> = Mutex::new((Job::None, false));
 
 static PLAYING: Mutex<Option<Arc<Bridge>>> = Mutex::new(None);
 static SCANNING: Mutex<Option<Arc<Bridge>>> = Mutex::new(None);
@@ -32,6 +50,130 @@ pub fn dir() -> Option<PathBuf> {
 pub fn installed() -> bool {
     let mark = dir().and_then(|dir| std::fs::read_to_string(dir.join(MARK)).ok());
     cfg!(not(target_os = "android")) || mark.is_some_and(|mark| mark.trim() == RUNTIME)
+}
+
+pub fn job() -> Job {
+    JOB.lock().unwrap_or_else(|e| e.into_inner()).0.clone()
+}
+
+/// How the runtime's installation ended, once.
+pub fn take_end() -> Option<Result<(), String>> {
+    let mut job = JOB.lock().unwrap_or_else(|e| e.into_inner());
+    if !std::mem::take(&mut job.1) {
+        return None;
+    }
+    Some(match &job.0 {
+        Job::Failed(why) => Err(why.clone()),
+        _ => Ok(()),
+    })
+}
+
+fn set(job: Job, ended: bool) {
+    *JOB.lock().unwrap_or_else(|e| e.into_inner()) = (job, ended);
+    os_host::wake();
+}
+
+/// Downloads the runtime and unpacks it into its folder, on a worker; [`job`] says how far it is.
+pub fn download() {
+    if matches!(job(), Job::Downloading(..) | Job::Unpacking) {
+        return;
+    }
+    set(Job::Downloading(0, 0), false);
+    std::thread::spawn(|| match install() {
+        Ok(()) => set(Job::None, true),
+        Err(err) => set(Job::Failed(err.to_string()), true),
+    });
+}
+
+/// Takes the runtime away; the plugins' own files stay where the user has them.
+pub fn remove() -> io::Result<()> {
+    for held in [&PLAYING, &SCANNING] {
+        *held.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+    let dir = dir().ok_or(io::ErrorKind::NotFound)?;
+    std::fs::remove_dir_all(dir)
+}
+
+fn install() -> io::Result<()> {
+    let dir = dir().ok_or(io::ErrorKind::NotFound)?;
+    let (packed, fresh) = (dir.with_extension("7z"), dir.with_extension("part"));
+    let total = MB.trim().parse::<u64>().unwrap_or(0) * 1_000_000;
+    let url = format!(
+        "https://github.com/MysticMoonless/WL-Studio-Mobile/releases/download/{RUNTIME}/{FILE}"
+    );
+    crate::update::get(&url, &packed, &|n| {
+        set(Job::Downloading(n, total.max(n)), false);
+    })?;
+    set(Job::Unpacking, false);
+    if sha256(&packed)? != SHA256.trim() {
+        let _ = std::fs::remove_file(&packed);
+        return Err(io::Error::other("The download came damaged: try it again."));
+    }
+    let _ = std::fs::remove_dir_all(&fresh);
+    std::fs::create_dir_all(&fresh)?;
+    unpack(&packed, &fresh)?;
+    link(&fresh)?;
+    std::fs::write(fresh.join(MARK), RUNTIME)?;
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::rename(&fresh, &dir)?;
+    let _ = std::fs::remove_file(&packed);
+    Ok(())
+}
+
+fn sha256(path: &Path) -> io::Result<String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path)?;
+    let (mut hash, mut chunk) = (Sha256::new(), vec![0; 1 << 20]);
+    loop {
+        match file.read(&mut chunk)? {
+            0 => break,
+            n => hash.update(&chunk[..n]),
+        }
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+fn unpack(packed: &Path, to: &Path) -> io::Result<()> {
+    use sevenz_rust2::{ArchiveReader, Password};
+    let mut reader = ArchiveReader::open(packed, Password::empty()).map_err(io::Error::other)?;
+    let write = |entry: &sevenz_rust2::ArchiveEntry, data: &mut dyn io::Read| {
+        let name = Path::new(entry.name());
+        let own = |c| matches!(c, std::path::Component::Normal(_));
+        if !name.components().all(own) {
+            return Ok(true);
+        }
+        let path = to.join(name);
+        if entry.is_directory() {
+            std::fs::create_dir_all(&path)?;
+            return Ok(true);
+        }
+        std::fs::create_dir_all(path.parent().unwrap_or(to))?;
+        io::copy(data, &mut std::fs::File::create(&path)?)?;
+        // Box64 starts only what may be run.
+        #[cfg(unix)]
+        std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        Ok(true)
+    };
+    reader.for_each_entries(write).map_err(io::Error::other)
+}
+
+/// The links an archive does not keep: Wine's drives, and its libraries, which are the prefix's.
+fn link(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        let drives = dir.join("prefix/dosdevices");
+        std::fs::create_dir_all(&drives)?;
+        std::fs::create_dir_all(dir.join("tmp"))?;
+        symlink("../drive_c", drives.join("c:"))?;
+        symlink("/", drives.join("z:"))?;
+        symlink(
+            "../../../prefix/drive_c/windows/system32",
+            dir.join("wine/lib/wine/x86_64-windows"),
+        )?;
+    }
+    Ok(())
 }
 
 /// The command that starts `wl-bridge`, but for its port and token.

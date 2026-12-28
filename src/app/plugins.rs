@@ -106,6 +106,8 @@ impl HoneydewApp {
         {
             plugins::unpack::run(setup, ctx.clone());
         }
+        #[cfg(bridged)]
+        self.plugin_runtime();
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(ran) = plugins::unpack::take_ran() {
             let line = match ran {
@@ -148,6 +150,46 @@ impl HoneydewApp {
         for (path, bytes) in os_plugkit::embed::take_saved() {
             self.files.keep_saved(&path, bytes);
         }
+    }
+
+    /// SETTINGS `Windows plugin support` on a phone: its question's answer, and how its installation ended.
+    #[cfg(bridged)]
+    fn plugin_runtime(&mut self) {
+        use crate::plugins::bridge;
+        use crate::ui::views::main_menu::PLUGIN_RUNTIME_TAG;
+        if self.nav.take_answer(PLUGIN_RUNTIME_TAG) == Some(true) {
+            match bridge::installed() {
+                false => bridge::download(),
+                true => {
+                    if let Err(err) = bridge::remove() {
+                        eprintln!("the plugin runtime is not removed: {err}");
+                    }
+                }
+            }
+        }
+        let Some(ended) = bridge::take_end() else {
+            return;
+        };
+        let lines = match ended {
+            Ok(()) => {
+                plugins::rescan_folders(&self.settings.plugin_folders, true);
+                vec![
+                    "Windows plugins can run now.".into(),
+                    "Add the folder of your .vst3, .dll or .clap files under Plugin folders."
+                        .into(),
+                ]
+            }
+            Err(why) => vec![
+                "The Windows plugin support could not be installed.".into(),
+                why,
+            ],
+        };
+        self.navigate(Nav::Open(Overlay::Message {
+            tag: NOTICE_TAG,
+            lines,
+            confirm: None,
+            extra: None,
+        }));
     }
 
     /// After the screens (WL Studio): while the song just opened starts its plugins, one a frame, which one is next and
@@ -250,7 +292,7 @@ impl HoneydewApp {
                 let run = "Run the setup instead: WL Studio finds its plugins once it has ended.";
                 return vec![name.to_owned(), err, run.into()];
             }
-            Err(err) if !cfg!(plugin_host) => {
+            Err(err) if cfg!(target_os = "android") => {
                 let hint = "Phones can't run a setup: unpack it on a PC and add its sounds with a \
                             library folder.";
                 return vec![name.to_owned(), err, hint.into()];
