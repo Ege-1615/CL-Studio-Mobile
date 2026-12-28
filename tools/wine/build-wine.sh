@@ -29,6 +29,12 @@ timeout 600 wine/bin/wine wineboot -i
 wine/bin/wineserver -w || true
 echo disable >prefix/.update-timestamp
 rm -rf prefix/.wineserver prefix/dosdevices prefix/drive_c/users
+# Its user is `phone`, as the app says.
+sed -i "s/$(id -un)/phone/g" prefix/*.reg
+home=prefix/drive_c/users/phone
+for folder in Documents Desktop Music Downloads Pictures Videos AppData/Roaming AppData/LocalLow AppData/Local/Temp ../Public/Documents; do
+  mkdir -p "$home/$folder"
+done
 windows=prefix/drive_c/windows
 cp -a wine/lib/wine/x86_64-windows/. $windows/system32/
 rm -rf wine/lib/wine/x86_64-windows $windows/Installer $windows/Microsoft.NET
