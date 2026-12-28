@@ -1,0 +1,27 @@
+[package]
+name = "wl-bridge"
+description = "WL Studio's plugin bridge: hosts VST3, VST2 and CLAP plugins in a process of its own, for a phone that runs it under Wine"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+doctest = false
+
+# The process that holds the plugins: a Windows program on a phone (under Wine and Box64), a native one in the tests.
+[[bin]]
+name = "wl-bridge"
+path = "src/main.rs"
+
+[dependencies]
+os-engine = { path = "../../vendor/lemon-studio/os-engine" }
+os-host = { path = "../../vendor/lemon-studio/os-host" }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+os-clap = { path = "../../vendor/lemon-studio/os-clap" }
+os-vst2 = { path = "../../vendor/lemon-studio/os-vst2" }
+os-vst3 = { path = "../../vendor/lemon-studio/os-vst3" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Diagnostics_Debug", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
