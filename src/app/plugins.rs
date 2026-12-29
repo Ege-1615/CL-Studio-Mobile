@@ -34,6 +34,20 @@ impl HoneydewApp {
             .and_then(|s| s.get_string(plugins::CACHE_KEY));
         plugins::set_slide_ranges(self.settings.plugin_slides.clone());
         plugins::start(ctx, cache, &self.settings.plugin_folders);
+        self.plugin_folders();
+    }
+
+    /// `VSTS/<plugin>/Presets` for each plugin installed (WL Studio).
+    fn plugin_folders(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut folders: Vec<_> = plugins::available().iter().map(plugins::folder).collect();
+            folders.dedup();
+            if !folders.is_empty() {
+                let folders = folders.iter().map(String::as_str);
+                self.files.make_plugin_folders(folders);
+            }
+        }
     }
 
     /// Every frame, early: the scan's result kept, the instances matched to the song, the plugins' own param changes
@@ -44,6 +58,11 @@ impl HoneydewApp {
         {
             storage.set_string(plugins::CACHE_KEY, plugins::cache_json());
             self.settings_unflushed = true;
+            self.plugin_folders();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        for presets in plugins::take_presets() {
+            self.files.keep_plugin_presets(&presets);
         }
         if let Some(ranges) = plugins::take_slide_ranges() {
             self.settings.plugin_slides = ranges;
@@ -157,6 +176,12 @@ impl HoneydewApp {
     fn plugin_runtime(&mut self) {
         use crate::plugins::bridge;
         use crate::ui::views::main_menu::PLUGIN_RUNTIME_TAG;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        // An update of the app that needs a newer one gets it by itself, once a start.
+        static LOOKED: AtomicBool = AtomicBool::new(false);
+        if !LOOKED.swap(true, Ordering::Relaxed) && bridge::outdated() {
+            bridge::download();
+        }
         if self.nav.take_answer(PLUGIN_RUNTIME_TAG) == Some(true) {
             match bridge::installed() {
                 false => bridge::download(),

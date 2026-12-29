@@ -755,11 +755,19 @@ impl Plugin for Instance {
                 (0..count).map(|_| answer.str()).collect()
             },
         );
-        names.unwrap_or_default()
+        let names: Vec<String> = names.unwrap_or_default();
+        match os_host::preset_param(self).filter(|_| names.is_empty()) {
+            Some((id, steps)) => os_host::preset_names(self, id, steps),
+            None => names,
+        }
     }
 
     fn load_preset(&mut self, index: usize) -> bool {
-        self.changed(wire::PRESET, |out| out.u32(index as u32))
+        if self.changed(wire::PRESET, |out| out.u32(index as u32)) {
+            return true;
+        }
+        let param = os_host::preset_param(self).filter(|&(_, steps)| index <= steps as usize);
+        param.is_some_and(|(id, steps)| self.set_param(id, index as f64 / f64::from(steps)))
     }
 
     fn refresh(&mut self) {

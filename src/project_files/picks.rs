@@ -171,6 +171,16 @@ pub fn load_pick(
         module.load_preset(preset);
         return Ok(());
     }
+    if let Some(plugin) = module.file.plugin.as_deref_mut().filter(|_| is_plugin(t))
+        && super::plugin_presets::is_plugin_preset(path)
+    {
+        // One of its maker's own: its state, and what the params are then is the plugin's to say.
+        plugin.state = super::plugin_presets::state(&plugin.format, bytes)?.into();
+        plugin.params.clear();
+        let stem = path.file_stem().unwrap_or_default();
+        module.file.preset_name = stem.to_string_lossy().into_owned();
+        return Ok(());
+    }
     let preset = crate::flm::read_preset(bytes, Some(t)).map_err(|e| e.to_string())?;
     let same = |a: &PluginRef, b: &PluginRef| {
         (a.format == b.format && a.id.eq_ignore_ascii_case(&b.id)) || a.name == b.name

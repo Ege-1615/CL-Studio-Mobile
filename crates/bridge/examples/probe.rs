@@ -88,6 +88,7 @@ fn main() {
             }
             times.sort();
             let presets = plugin.presets();
+            println!("  {} presets", presets.len());
             if presets.len() > 1 {
                 let value = |p: &dyn os_host::Plugin| -> Vec<f64> {
                     let ids = (0..p.param_count()).filter_map(|i| p.param_info(i));
