@@ -46,6 +46,15 @@ if [ -z "$base" ]; then
 fi
 # signalsmith-stretch's C++ links libc++_shared.so, which the APK has to ship beside libhoneydew.so.
 cargo ndk -t arm64-v8a -t armeabi-v7a --platform 26 --link-libcxx-shared -o "$HONEYDEW_ANDROID_BUILD_DIR/jniLibs" rustc --release --locked --lib -- -C link-arg=-Wl,-z,max-page-size=16384
+# A crate that is also built as a library of its own: it is linked in, and nothing loads the file.
+rm -f "$HONEYDEW_ANDROID_BUILD_DIR"/jniLibs/*/libsevenz_rust2-*.so
+# What starts Windows plugins (tools/wine): Android runs programs only from among the app's libraries. The rest downloads.
+arm64=$HONEYDEW_ANDROID_BUILD_DIR/jniLibs/arm64-v8a
+"$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android26-clang -O2 -s -Wl,-z,max-page-size=16384 \
+    tools/wine/launcher.c -o "$arm64/libwllauncher.so"
+curl -fsSL --retry 5 -o "$arm64/libwlloader.so" \
+    "https://github.com/MysticMoonless/WL-Studio-Mobile/releases/download/$(cat tools/wine/runtime.tag)/libwlloader.so"
+echo "$(cat tools/wine/loader.sha256)  $arm64/libwlloader.so" | sha256sum -c -
 debug_keystore=$PWD/android/debug.keystore
 if [ "$variant" = debug ] && [ ! -f "$debug_keystore" ]; then
     # Keep the existing signing identity when moving it out of disposable build output.
@@ -74,7 +83,9 @@ import zipfile
 with zipfile.ZipFile(sys.argv[1]) as apk:
     for abi in ('arm64-v8a', 'armeabi-v7a'):
         for lib in ('libhoneydew.so', 'libc++_shared.so'):
-            assert apk.getinfo(f'lib/{abi}/{lib}').compress_type == zipfile.ZIP_STORED, abi + '/' + lib
+            assert apk.getinfo(f'lib/{abi}/{lib}').file_size, abi + '/' + lib
+    for lib in ('libwllauncher.so', 'libwlloader.so'):
+        assert apk.getinfo(f'lib/arm64-v8a/{lib}').file_size, lib
     if sys.argv[2]:
         assert not any(name.startswith('assets/content/') for name in apk.namelist()), 'sounds in the base APK'
         print('Verified APK signature and alignment, without sounds')

@@ -516,3 +516,12 @@ WL Studio reads plugin setups with these crates, unmodified: `inno` (MIT OR Apac
 (Apache-2.0, Copyright 2026 ATRAPS LLC; "This product includes software developed by ATRAPS LLC."), `sevenz-rust2`
 (Apache-2.0, its authors), `cab` and `msi` (MIT, Matthew D. Steele). The Apache License 2.0 is at
 <http://www.apache.org/licenses/LICENSE-2.0>.
+
+## Wine 10.0, Box64 0.4.4 and the GNU C library (Windows plugins on a phone)
+
+The Windows plugin support that WL Studio downloads on Android holds [Wine](https://www.winehq.org) (LGPL-2.1-or-later,
+Copyright 1993-2025 the Wine project authors), [Box64](https://github.com/ptitSeb/box64) (MIT, Copyright 2020-2025
+ptitSeb), the GNU C library (LGPL-2.1-or-later, Copyright the Free Software Foundation) and GCC's libgcc_s (GPL-3.0 with
+the GCC Runtime Library Exception), as separate programs and libraries. The APK holds that C library's program loader.
+Wine, Box64 and the C library are changed as the scripts in `tools/wine` say; those, the sources' versions and the build
+are there and in `.github/workflows/wine-runtime.yml`, and the sources are linked from the runtime's release.

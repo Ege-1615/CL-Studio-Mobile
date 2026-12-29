@@ -204,7 +204,7 @@ pub fn encode(base: Option<&[u8]>, p: &PluginRef) -> Vec<u8> {
 
 /// `p`'s state as FL Studio's wrapper keeps it: a VST3 one in its own frame (WL Studio), any other as it is.
 fn stored(p: &PluginRef) -> Vec<u8> {
-    #[cfg(plugin_host)]
+    #[cfg(all(plugin_host, not(target_os = "android")))]
     if p.format == "vst3"
         && let Some(preset) = os_vst3::preset::Preset::parse(&p.state)
     {

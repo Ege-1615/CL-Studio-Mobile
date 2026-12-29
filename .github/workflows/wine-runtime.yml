@@ -1,0 +1,135 @@
+# The Windows runtime for ARM phones: Wine, Box64 and the bridge that holds the plugins (tools/wine/README.md). A push to
+# `wine-runtime` publishes it as the release `tools/wine/runtime.tag` names; the app's build then checks it by
+# `tools/wine/runtime.sha256` and `loader.sha256`.
+name: Wine runtime
+on:
+  push:
+    branches: [wine-runtime]
+  workflow_dispatch:
+permissions:
+  contents: write
+env:
+  SURGE: https://github.com/surge-synthesizer/releases-xt/releases/download/1.3.4/surge-xt-win64-1.3.4-pluginsonly.zip
+defaults:
+  run:
+    shell: bash
+jobs:
+  exe:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: Swatinem/rust-cache@v2
+        with: {key: wine-exe}
+      - run: cargo build --release --locked -p wl-bridge --bin wl-bridge
+        env: {RUSTFLAGS: -Ctarget-feature=+crt-static}
+      - uses: actions/upload-artifact@v4
+        with: {name: bridge, path: target/release/wl-bridge.exe}
+  wine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: made
+        with:
+          path: made
+          key: wine-10.0-${{ hashFiles('tools/wine/build-wine.sh', 'tools/wine/wine.patch.sh') }}
+      - if: steps.made.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -y -qq gcc-mingw-w64-x86-64 flex bison gettext >/dev/null
+          git clone -q --depth 1 -b wine-10.0 https://github.com/wine-mirror/wine 2>/dev/null
+          time sh tools/wine/build-wine.sh $PWD/wine $PWD/made
+      - run: |
+          $ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang -O2 -s tools/wine/launcher.c -o made/launcher
+          tar cf wine.tar -C made .; ls -la wine.tar
+      - uses: actions/upload-artifact@v4
+        with: {name: wine, path: wine.tar}
+  runtime:
+    needs: [exe, wine]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: Swatinem/rust-cache@v2
+        with: {key: wine-arm}
+      - uses: actions/download-artifact@v4
+        with: {merge-multiple: true}
+      - name: Box64
+        run: |
+          git clone -q --depth 1 -b v0.4.4 https://github.com/ptitSeb/box64 2>/dev/null
+          (cd box64; sh ../tools/wine/box64.patch.sh)
+          cmake -S box64 -B box64/build -DARM_DYNAREC=ON -DARM64=1 -DCMAKE_BUILD_TYPE=Release >/dev/null
+          cmake --build box64/build -j4 2>&1 | tail -1
+          cargo build --release --locked -p wl-bridge --example probe 2>&1 | tail -1
+      - name: Put together
+        run: |
+          mkdir rt; tar xf wine.tar -C rt; mkdir rt/lib rt/x64lib; mv rt/launcher .
+          strip box64/build/box64 -o rt/box64; cp box64/x64lib/libgcc_s.so.1 rt/x64lib/
+          for l in libc.so.6 libm.so.6 libdl.so.2 libpthread.so.0 librt.so.1 libutil.so.1 libresolv.so.2 libgcc_s.so.1; do cp -L /lib/aarch64-linux-gnu/$l rt/lib/; done
+          cp -L /lib/ld-linux-aarch64.so.1 libwlloader.so
+          python3 tools/wine/glibc-for-android.py rt/lib/libc.so.6 libwlloader.so
+          cp libwlloader.so rt/lib/ld-linux-aarch64.so.1; cp wl-bridge.exe rt/
+          mkdir -p rt/prefix/dosdevices; ln -s ../drive_c rt/prefix/dosdevices/c:; ln -s / rt/prefix/dosdevices/z:
+          ln -s ../../../prefix/drive_c/windows/system32 rt/wine/lib/wine/x86_64-windows
+          du -sh rt rt/*
+          mkdir out pack; cp -r rt/box64 rt/lib rt/x64lib rt/wine rt/prefix rt/wl-bridge.exe pack/
+          rm -r pack/prefix/dosdevices pack/wine/lib/wine/x86_64-windows; find pack -type l
+          (cd pack; 7z a -bso0 -snl- -mx=9 -m0=lzma2:d=64m ../out/wl-wine-arm64.7z .); cp libwlloader.so out/
+          dpkg-query -W libc6 libgcc-s1 > versions.txt
+          for v in 10 11 13 16; do git clone -q --depth 1 -b android$v-release https://github.com/aosp-mirror/platform_bionic b$v 2>/dev/null || git clone -q --depth 1 -b android$v-qpr1-release https://github.com/aosp-mirror/platform_bionic b$v; ls b$v/libc | grep -c SECCOMP; done
+          for v in 10 11 13 16; do python3 tools/wine/jail.py b$v/libc > tools/wine/jail.h; grep -c ALLOW tools/wine/jail.h; gcc -O2 -static tools/wine/jail.c -o jail$v; done
+          curl -sLo s.zip $SURGE; mkdir s; unzip -qo s.zip -d s
+          curl -sLo d.zip https://github.com/michaelwillis/dragonfly-reverb/releases/download/3.2.10/dragonfly-reverb-3.2.10-win64.zip
+          mkdir d; unzip -qo d.zip -d d; cp d/*/DragonflyHallReverb-vst.dll s/
+          cat > run.sh <<'X'
+          #!/bin/sh
+          # run.sh <jail> <folder>
+          export WL_RUNTIME=$2/rt WINEPREFIX=$2/rt/prefix HOME=$2/rt USER=phone WINEDEBUG=${WINEDEBUG:--all} BOX64_NOBANNER=1 BOX64_LOG=${BOX64_LOG:-0} BOX64_LD_LIBRARY_PATH=$2/rt/x64lib GLIBC_TUNABLES=glibc.pthread.rseq=0
+          exec $1 $2/libwlloader.so --library-path $2/rt/lib:$2/plib $2/probe $2/s -- $2/launcher $2/rt/wine/bin/wine $2/rt/wl-bridge.exe
+          X
+          sed -i 's/^          //' run.sh
+          cp target/release/examples/probe .; chmod +x launcher libwlloader.so probe jail* run.sh
+          mkdir all all/plib; cp -L /lib/aarch64-linux-gnu/libstdc++.so.6 /lib/aarch64-linux-gnu/libgcc_s.so.1 all/plib/; mv rt s jail1? launcher libwlloader.so probe run.sh all/; tar czf all.tgz -C all .; ls -la all.tgz
+      - name: On this machine
+        run: |
+          gcc -O2 -static tools/wine/launcher.c -o all/launcher; python3 tools/wine/glibc-for-android.py all/launcher
+          set +e; sudo apt-get install -y -qq strace >/dev/null
+          clean() { sudo pkill -9 -f 'all/|wineserver|box64|libwlloader|[.]exe'; sleep 1; }
+          for v in none 11 13 16; do echo "--- filter $v"; j=$PWD/all/jail$v; [ $v = none ] && j=
+            timeout -k 5 100 all/run.sh "$j" $PWD/all >o$v 2>&1; echo "ended $?"; clean; grep -v '^Surge \|^$\|misconfig' o$v | cut -c1-300 | tail -14; done
+          # What of a file is asked to be executable: the C library's own files, and nothing of Wine or a plugin.
+          (timeout -k 5 120 strace -f -y -e trace=mmap,mprotect -o st all/run.sh "" $PWD/all >o 2>&1); clean; grep -c 'restored true' o
+          echo "executable files:"; grep 'PROT_EXEC' st | grep -v 'MAP_ANON' | grep -o 'mprotect\|<[^>]*>' | sort | uniq -c | sort -rn | head -20
+      - name: On Android
+        run: |
+          set +e
+          sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          ls -la /dev/binderfs /dev/binder* ; lsmod | grep binder
+          for i in 1 2 3; do sudo docker rm -f android; sudo docker run -itd --privileged --name android redroid/redroid:13.0.0-latest | tail -1; sleep 45; sudo docker ps | grep android && break; sudo docker logs android | tail; sudo dmesg | tail -5; done
+          rm -rf all; mkdir all; tar xzf all.tgz -C all
+          sudo docker exec android getprop sys.boot_completed
+          sudo docker cp all android:/data/local/tmp/wl
+          sudo docker exec android sh -c 'mkdir -p /data/data/wl; mv /data/local/tmp/wl/* /data/data/wl/; chown -R 10123:10123 /data/data/wl; ls -la /data/data/wl; getenforce'
+          sudo docker exec -u 10123:10123 android sh -c 'cd /data/data/wl; timeout -k 5 100 ./run.sh "" /data/data/wl >o 2>&1; echo ended $?; tail -30 o; pkill -9 -f wl/' | tee android.txt
+          sudo docker exec -u 10123:10123 android sh -c 'cd /data/data/wl; timeout -k 5 100 ./run.sh /data/data/wl/jail13 /data/data/wl >o 2>&1; echo ended $?; grep -v "^$" o | tail -30; pkill -9 -f wl/'
+          # Three formats, five plugins, each heard.
+          [ "$(grep -c 'restored true, peak 0[.][0-9]*[1-9]' android.txt)" -ge 4 ]
+      - uses: actions/upload-artifact@v4
+        with: {name: out, path: out}
+      - name: Publish
+        if: github.ref == 'refs/heads/wine-runtime'
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          tag=$(cat tools/wine/runtime.tag); (cd out; sha256sum *; ls -l)
+          git -C box64 archive --format=tar.gz --prefix=box64-0.4.4/ HEAD -o ../out/box64-0.4.4-source.tar.gz
+          git clone -q --depth 1 -b wine-10.0 https://github.com/wine-mirror/wine wine-source 2>/dev/null
+          git -C wine-source archive --format=tar --prefix=wine-10.0/ HEAD | xz -T0 > out/wine-10.0-source.tar.xz
+          {
+            echo 'What WL Studio downloads on 64-bit Android phones to run Windows plugins (SETTINGS > Windows plugin support). Nothing to install by hand; the app itself is under [the latest release](https://github.com/MysticMoonless/WL-Studio-Mobile/releases/latest).'
+            echo; echo 'Wine 10.0 (LGPL-2.1-or-later), Box64 0.4.4 (MIT) and the GNU C library (LGPL-2.1-or-later), changed and built as [tools/wine](https://github.com/MysticMoonless/WL-Studio-Mobile/tree/'"$GITHUB_SHA"'/tools/wine) says. Sources: below, and for the C library Ubuntu 24.04'"'"'s <https://launchpad.net/ubuntu/+source/glibc>:'
+            echo; echo '```'; cat versions.txt; echo '```'
+          } > notes.md
+          gh release create "$tag" out/* --target "$GITHUB_SHA" --prerelease --latest=false --title "Windows plugin support ($tag)" --notes-file notes.md

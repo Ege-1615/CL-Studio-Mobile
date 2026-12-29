@@ -48,7 +48,8 @@ android {
         jniLibs.srcDirs = [layout.buildDirectory.dir('jniLibs')]
     }
     androidResources { noCompress += ['tar'] }
-    packaging { jniLibs { useLegacyPackaging = false } }
+    // The programs that start Windows plugins (libwl*.so) must lie on the disk to be run.
+    packaging { jniLibs { useLegacyPackaging = true } }
 }
 
 tasks.register('verifyNativeInputs') {

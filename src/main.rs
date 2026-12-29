@@ -5,7 +5,7 @@
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
     // The plugin scanner: this program loading one plugin file in a process of its own (`plugins::scan`).
-    #[cfg(plugin_host)]
+    #[cfg(all(plugin_host, not(bridged)))]
     {
         let args: Vec<String> = std::env::args().skip(1).collect();
         if args.first().map(String::as_str) == Some(honeydew::plugins::scan::ARG) {

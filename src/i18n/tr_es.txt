@@ -178,7 +178,7 @@ The recording was interrupted.|Kayıt kesildi.|La grabación se interrumpió.
 What was recorded so far is kept.|Buraya kadarki kayıt saklandı.|Se conserva lo grabado.
 Unpacked {} into {}|{} şuraya açıldı: {}|{} extraídos en {}
 If it doesn't show or asks for a licence, run its setup in Windows, then Rescan.|Görünmezse veya lisans isterse kurulumu Windows'ta çalıştır, sonra Yeniden tara.|Si no aparece o pide licencia, ejecuta su instalador en Windows y reescanea.
-It is a Windows plugin: phones can't run those. It plays in WL Studio on Windows.|Bu bir Windows plugin'i: telefonda çalışmaz, Windows'taki WL Studio'da çalışır.|Es un plugin de Windows: no funciona en móviles, sí en WL Studio para Windows.
+It is a Windows plugin: this phone can't run it. It plays in WL Studio on Windows.|Bu bir Windows plugin'i: telefonda çalışmaz, Windows'taki WL Studio'da çalışır.|Es un plugin de Windows: no funciona en móviles, sí en WL Studio para Windows.
 Saved!|Kaydedildi!|¡Guardado!
 Copied|Kopyalandı|Copiado
 Successfully imported|İçe aktarıldı|Importado
@@ -455,7 +455,7 @@ Added: {}|Eklendi: {}|Añadida: {}
 They are under My Files in the pickers.|Seçicilerde My Files altında duruyorlar.|Están en My Files en los selectores.
 No file WL Studio plays is in it yet.|İçinde WL Studio'nun çalabileceği dosya yok.|No hay archivos que WL Studio pueda usar.
 No .sf2 or .sfz file is in it yet.|İçinde .sf2 veya .sfz dosyası yok.|No hay archivos .sf2 ni .sfz.
-Its VST plugins are made for Windows: a phone can't run them.|İçindeki VST'ler Windows için: telefon bunları çalıştıramaz.|Sus VST son para Windows: un teléfono no puede usarlos.
+Its VST plugins are made for Windows: this phone can't run them.|İçindeki VST'ler Windows için: telefon bunları çalıştıramaz.|Sus VST son para Windows: un teléfono no puede usarlos.
 Its VST plugins: add the folder under Plugin folders too.|İçindeki VST'ler için klasörü Plugin klasörleri'ne de ekle.|Para sus VST, añádela también en Carpetas de plugins.
 Kontakt libraries (.nki) only open in Kontakt itself.|Kontakt kütüphaneleri (.nki) yalnızca Kontakt'ta açılır.|Las librerías de Kontakt (.nki) solo se abren en Kontakt.
 Some of this project can't play here and stays silent:|Bu projenin bir kısmı burada çalamıyor, sessiz kalacak:|Parte de este proyecto no puede sonar aquí:
@@ -480,3 +480,23 @@ Loading the project's plugins...|Projenin pluginleri yükleniyor...|Cargando los
 The X opens the project without the rest.|X'e basarsan proje kalan pluginler olmadan açılır.|La X abre el proyecto sin los que faltan.
 This project did not finish opening last time.|Bu projenin açılması geçen sefer tamamlanmadı.|Este proyecto no terminó de abrirse la última vez.
 Without plugins|Pluginsiz|Sin plugins
+Windows plugin support|Windows plugin desteği|Compatibilidad con plugins de Windows
+To run Windows plugins|Windows pluginlerini çalıştırmak için|Para usar plugins de Windows
+Windows plugins: supported|Windows pluginleri: destek kurulu|Plugins de Windows: listo
+Windows plugins: unpacking…|Windows pluginleri: açılıyor…|Plugins de Windows: extrayendo…
+Plugins found:|Bulunan plugin:|Plugins encontrados:
+did not load:|açılmayan:|no cargaron:
+All controls|Tüm ayarlar|Todos los controles
+The folders of your .vst3, .dll and .clap|.vst3, .dll ve .clap dosyalarının klasörleri|Las carpetas de tus .vst3, .dll y .clap
+Remove the Windows plugin support?|Windows plugin desteği kaldırılsın mı?|¿Quitar la compatibilidad con plugins de Windows?
+Your plugin files stay where they are.|Plugin dosyaların yerinde kalır.|Tus archivos de plugins se quedan donde están.
+Download the Windows plugin support?|Windows plugin desteği indirilsin mi?|¿Descargar la compatibilidad con plugins de Windows?
+It runs 64-bit VST3, VST2 and CLAP plugins through Wine and Box64. It is new: some plugins will not start, and ones with a copy protection seldom do.|64 bit VST3, VST2 ve CLAP pluginlerini Wine ve Box64 ile çalıştırır. Yeni bir özellik: bazı pluginler açılmaz, kopya korumalı olanlar çoğu zaman çalışmaz.|Ejecuta plugins VST3, VST2 y CLAP de 64 bits con Wine y Box64. Es nueva: algunos no arrancarán, y los que tienen protección anticopia casi nunca.
+Windows plugins can run now.|Windows pluginleri artık çalışabilir.|Ya se pueden usar plugins de Windows.
+Add the folder of your .vst3, .dll or .clap files under Plugin folders.|Plugin klasörleri bölümünden .vst3, .dll veya .clap dosyalarının klasörünü ekle.|Añade la carpeta de tus archivos .vst3, .dll o .clap en Carpetas de plugins.
+The Windows plugin support could not be installed.|Windows plugin desteği kurulamadı.|No se pudo instalar la compatibilidad con plugins de Windows.
+64-bit Windows plugins: .vst3, .dll and .clap files, not their setups.|64 bit Windows pluginleri gerekir: .vst3, .dll ve .clap dosyaları, kurulum dosyaları değil.|Plugins de Windows de 64 bits: archivos .vst3, .dll y .clap, no sus instaladores.
+They are looked at now: find them under Add module.|Şimdi taranıyorlar: Modül ekle bölümünde bulursun.|Se están analizando: los encontrarás en Añadir módulo.
+If it doesn't show, it does not run on a phone.|Görünmezse telefonda çalışmıyor demektir.|Si no aparece, es que no funciona en un teléfono.
+Download the Windows plugin support in SETTINGS first: it runs them.|Önce AYARLAR'dan Windows plugin desteğini indir: pluginleri o çalıştırır.|Descarga antes la compatibilidad con plugins de Windows en AJUSTES: es la que los ejecuta.
+About 25 MB, and 200 MB of the phone's storage. Without Wi-Fi it uses your mobile data.|Yaklaşık 25 MB iner ve telefonda 200 MB yer kaplar. Wi-Fi yoksa mobil veri kullanılır.|Unos 25 MB, y 200 MB del almacenamiento del teléfono. Sin Wi-Fi usa tus datos móviles.

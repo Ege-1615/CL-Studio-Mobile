@@ -195,6 +195,9 @@ enum Kind {
     InstallSounds,
     /// The plugin folders the user added (the label) and `Add folder` ([`SettingsTab::take_plugin_action`]).
     PluginFolders,
+    /// WL Studio, on a phone: what runs Windows plugins (the label) and `Download` or `Remove`.
+    #[cfg_attr(not(bridged), allow(dead_code))]
+    PluginRuntime,
     /// The scan's state (the label) and `Rescan`, which scans every plugin file again.
     PluginScan,
     /// What `Install` takes (the label), or that a setup unpacks, and `Install` (WL Studio).
@@ -226,13 +229,26 @@ pub enum PluginAction {
     Rescan,
     /// Pick a plugin's setup and unpack it.
     Install,
+    /// A phone's runtime for Windows plugins: download it, or take it away.
+    Runtime,
     /// The user's folders were forgotten: scan again without them.
     Forgot,
 }
 
 /// The plugin rows, before `Advanced:`, where plugins are hosted ([`SettingsTab::plugins`]).
+#[cfg(not(bridged))]
 const PLUGIN_ROWS: [Row; 4] = [
     row("Plugins (VST3, VST2, CLAP):", Kind::Header),
+    row("Plugin folders", Kind::PluginFolders),
+    row("Plugins", Kind::PluginScan),
+    row("Remove a plugin folder", Kind::ForgetPluginFolders),
+];
+
+/// `PLUGIN_ROWS` on a phone, whose plugins are Windows ones (`plugins::bridge`).
+#[cfg(bridged)]
+const BRIDGED_ROWS: [Row; 5] = [
+    row("Plugins (VST3, VST2, CLAP):", Kind::Header),
+    row("Windows plugin support", Kind::PluginRuntime),
     row("Plugin folders", Kind::PluginFolders),
     row("Plugins", Kind::PluginScan),
     row("Remove a plugin folder", Kind::ForgetPluginFolders),
@@ -262,6 +278,8 @@ pub enum LibraryPick {
     Library,
     /// The SoundFont folder.
     SoundFonts,
+    /// One more plugin folder, on a phone.
+    Plugins,
 }
 /// The note above the plugin folders' list, which `Remove a plugin folder` opens.
 const REMOVE_PLUGIN_FOLDER: &str = "The folder to remove. Nothing in it is deleted.";
@@ -627,7 +645,11 @@ impl SettingsTab {
             })
             .collect();
         let install = if self.install { &INSTALL_ROWS[..] } else { &[] };
-        let plugins = if self.plugins { &PLUGIN_ROWS[..] } else { &[] };
+        #[cfg(bridged)]
+        const HOSTED: &[Row] = &BRIDGED_ROWS;
+        #[cfg(not(bridged))]
+        const HOSTED: &[Row] = &PLUGIN_ROWS;
+        let plugins = if self.plugins { HOSTED } else { &[] };
         let at = (rows.iter().position(|r| r.label == "Advanced:")).unwrap_or(rows.len());
         let mut rows: Vec<_> = rows[..at]
             .iter()
@@ -1178,7 +1200,9 @@ impl SettingsTab {
             }
             Kind::PluginFolders => {
                 let folders = match s.plugin_folders.len() {
+                    0 if cfg!(bridged) => "The folders of your .vst3, .dll and .clap".to_owned(),
                     0 => "The standard folders, and yabridge's".to_owned(),
+                    _ if cfg!(bridged) => s.plugin_folders.join("; "),
                     _ => format!("Also: {}", s.plugin_folders.join("; ")),
                 };
                 let (room, size) = (before(button_rect), FontSize::Pt10.points() as u8);
@@ -1192,7 +1216,44 @@ impl SettingsTab {
                     text,
                 );
                 if light_button(ui, button_rect, "Add folder", true) {
-                    self.plugin_action = Some(PluginAction::AddFolder);
+                    // A phone's folders are picked as the library's are.
+                    match cfg!(bridged) {
+                        true => self.library_tap = Some(LibraryPick::Plugins),
+                        false => self.plugin_action = Some(PluginAction::AddFolder),
+                    }
+                }
+            }
+            Kind::PluginRuntime => {
+                #[cfg(bridged)]
+                {
+                    use crate::plugins::bridge::{self, Job};
+                    let mb = |n: u64| n / 1_000_000;
+                    let (state, button) = match bridge::job() {
+                        Job::Downloading(done, all) => (
+                            format!("Windows plugins: {} / {} MB", mb(done), mb(all)),
+                            None,
+                        ),
+                        Job::Unpacking => ("Windows plugins: unpacking…".into(), None),
+                        Job::Failed(why) => (why, Some("Download")),
+                        Job::None if bridge::installed() => {
+                            ("Windows plugins: supported".into(), Some("Remove"))
+                        }
+                        Job::None => ("To run Windows plugins".into(), Some("Download")),
+                    };
+                    let (room, size) = (before(button_rect), FontSize::Pt10.points() as u8);
+                    shrink(
+                        ui.painter(),
+                        m,
+                        room,
+                        Align2::LEFT_CENTER,
+                        crate::i18n::tr(&state),
+                        size,
+                        text,
+                    );
+                    let on = button.is_some();
+                    if light_button(ui, button_rect, button.unwrap_or("Download"), on) && on {
+                        self.plugin_action = Some(PluginAction::Runtime);
+                    }
                 }
             }
             Kind::InstallPlugin => {
@@ -1224,9 +1285,19 @@ impl SettingsTab {
                 } else {
                     let found = crate::plugins::available().len();
                     let (_, failed) = crate::plugins::scan_counts();
+                    // Nothing was tried before a phone has what runs them.
+                    #[cfg(bridged)]
+                    let failed = match crate::plugins::bridge::installed() {
+                        true => failed,
+                        false => 0,
+                    };
                     match failed {
-                        0 => format!("{found} plugins found"),
-                        _ => format!("{found} plugins found, {failed} files did not load"),
+                        0 => format!("{} {found}", crate::i18n::tr("Plugins found:")),
+                        _ => format!(
+                            "{} {found}, {} {failed}",
+                            crate::i18n::tr("Plugins found:"),
+                            crate::i18n::tr("did not load:")
+                        ),
                     }
                 };
                 let (room, size) = (before(button_rect), FontSize::Pt10.points() as u8);

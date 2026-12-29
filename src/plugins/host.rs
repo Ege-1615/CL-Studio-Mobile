@@ -220,7 +220,11 @@ pub fn rescan_folders(folders: &[String], all: bool) {
 #[cfg(plugin_host)]
 /// Lists the plugins of scan results `cache` (the settings store's JSON); unreadable JSON is an empty list.
 pub fn load_cache(json: &str) {
-    let cache = serde_json::from_str(json).unwrap_or_default();
+    let cache: scan::Cache = serde_json::from_str(json).unwrap_or_default();
+    #[cfg(bridged)]
+    if cache.files.iter().any(|f| f.status == Status::Ok) {
+        super::bridge::warm();
+    }
     with(|host| host.set_cache(cache));
 }
 
@@ -252,7 +256,10 @@ fn start_scan(host: &mut Host, folders: Vec<PathBuf>, all: bool, scanner: PathBu
         .name("plugin scan".into())
         .spawn(move || {
             let found = scan::discover(&folders);
-            let _ = tx.send(scan::sweep(&found, &old, all, &scanner));
+            let swept = scan::sweep(&found, &old, all, &scanner);
+            #[cfg(bridged)]
+            super::bridge::scanned();
+            let _ = tx.send(swept);
             os_host::wake();
         });
     if spawned.is_ok() {
@@ -332,7 +339,10 @@ pub fn installed(plugin: &PluginRef) -> bool {
 pub fn scan_counts() -> (usize, usize) {
     with(|host| {
         let failed = |f: &&scan::FileScan| {
-            matches!(f.status, Status::Error | Status::Crashed | Status::Timeout)
+            matches!(
+                f.status,
+                Status::Error | Status::Crashed | Status::Timeout | Status::Untried
+            )
         };
         (
             host.cache.files.len(),
@@ -1085,6 +1095,13 @@ pub fn param_text(channel_id: i32, instance_id: i32, param: usize, value: f32) -
     with(|host| {
         let hosted = host.live.get_mut(&(channel_id, instance_id))?;
         let id = *hosted.ids.get(param.checked_sub(1)?)?;
+        // Each text is a question to the plugin's process, between the sound's blocks: once for each value.
+        #[cfg(bridged)]
+        if let Some((cached, text)) = hosted.card_text.get(&param)
+            && cached.to_bits() == value.to_bits()
+        {
+            return Some(text.clone());
+        }
         match hosted.plugin.try_lock() {
             Ok(p) => {
                 let text = p.param_text(id, f64::from(value));

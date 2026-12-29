@@ -569,6 +569,28 @@ pub fn usable_space() -> Option<u64> {
     u64::try_from(free).ok()
 }
 
+/// Where Android put the app's own libraries, the only place it lets the app start a program from.
+pub fn library_dir() -> Option<PathBuf> {
+    let mut dir = None;
+    with_activity(|env, activity| {
+        let info = env
+            .call_method(
+                activity,
+                "getApplicationInfo",
+                "()Landroid/content/pm/ApplicationInfo;",
+                &[],
+            )?
+            .l()?;
+        let path = env
+            .get_field(&info, "nativeLibraryDir", "Ljava/lang/String;")?
+            .l()?;
+        dir = text(env, &path.into());
+        Ok(())
+    })
+    .ok()?;
+    dir.map(PathBuf::from)
+}
+
 /// Where an update's APK downloads to (`update`): `update` in the app's files, which `HoneydewUpdate` serves to the
 /// system's installer.
 pub fn update_dir() -> Option<PathBuf> {
