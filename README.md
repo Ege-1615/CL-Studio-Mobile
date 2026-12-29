@@ -17,8 +17,8 @@
 | **Windows**, no installation | `WL-Studio-<version>-Windows.zip` | Extract it and run `WL Studio.exe` |
 
 The installer isn't signed, so Windows SmartScreen may ask first. WL Studio offers to download its sound library (about
-740 MB) once. Later versions show up under Main menu > UPDATES. Windows VST2 and VST3 plugins work in the Windows
-version only: Android can't run them.
+740 MB) once. Later versions show up under Main menu > UPDATES. Windows VST3, VST2 and CLAP plugins work in the
+Windows version and, as an experiment, on 64-bit Android phones.
 
 ## What it does
 
@@ -27,10 +27,11 @@ version only: Android can't run them.
 - FLP files keep FL Studio's own SoundFont Player, Slicex, Fruity Slicer, DirectWave, FPC and Sytrus channels, and the
   settings of most of its mixer effects
 - 23 WL Studio Plugins (synths, samplers, effects) and six effects of its own
-- VST2, VST3 and CLAP plugins on Windows, with slide notes; `.sf2` and `.dwp` instruments from
+- VST2, VST3 and CLAP plugins on Windows, with slide notes, and on 64-bit Android phones (experimental: SETTINGS >
+  Plugins > `Download`, without the plugins' own windows); `.sf2` and `.dwp` instruments from
   your own library and SoundFont folders
 - Time stretch and pitch for samples, and a smooth-sound mode for heavy projects
-- Download Plugin: unpacks a plugin's setup file; phones take the sounds and presets out of it
+- Download Plugin: unpacks a plugin's setup file; phones without plugin support take the sounds and presets out of it
 - Automation clips, tempo changes, a slicer with slide notes
 - English, Turkish, Spanish, Vietnamese, Japanese and Russian (not every screen is translated yet)
 
