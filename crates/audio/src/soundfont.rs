@@ -1542,6 +1542,8 @@ pub struct SoundFontPlayer {
     /// Pitch bend in semitones, and as the wheel stands (−1…1), which an SFZ's `bend_up` and `bend_down` scale.
     bend: f32,
     wheel: f32,
+    /// The song's master pitch, semitones.
+    tuning: f32,
     // An SFZ's state.
     /// The notes each region has met, for its round robin.
     seq: Vec<u32>,
@@ -1596,6 +1598,7 @@ impl SoundFontPlayer {
             params: DEFAULTS,
             bend: 0.0,
             wheel: 0.0,
+            tuning: 0.0,
             held: [None; 128],
             previous: None,
             random: 0x9E37_79B9,
@@ -1974,7 +1977,7 @@ impl Instrument for SoundFontPlayer {
             then: &self.cc_then,
             now: &self.cc_now,
             bend: self.wheel,
-            fine,
+            fine: fine + 100.0 * self.tuning,
             vibrato: [100.0 * depth, 10.0 * rate, 2.0 * delay],
             cubic,
             rate: self.sample_rate,
@@ -1997,7 +2000,7 @@ impl Instrument for SoundFontPlayer {
             'voice: for (left, right) in blocks {
                 let dt = left.len() as f32 / self.sample_rate;
                 let vibrato = voice.vibrato(region, wheel, controls.vibrato, dt);
-                let semitones = self.bend + voice.slide[0] + (fine + vibrato) / 100.0;
+                let semitones = self.bend + self.tuning + voice.slide[0] + (fine + vibrato) / 100.0;
                 // `min` also turns a hostile file's infinite or NaN step into the cap.
                 let step = (voice.step * 2f64.powf(f64::from(semitones) / 12.0)).min(MAX_STEP);
                 for (l, r) in left.iter_mut().zip(right.iter_mut()) {
@@ -2017,6 +2020,10 @@ impl Instrument for SoundFontPlayer {
     /// Enable off freezes the voices; they resume when it is back on.
     fn freezes_when_disabled(&self) -> bool {
         true
+    }
+
+    fn set_tuning(&mut self, semitones: f32) {
+        self.tuning = semitones;
     }
 
     fn set_slide(&mut self, pitch: f32, pan: f32, velocity: f32) {

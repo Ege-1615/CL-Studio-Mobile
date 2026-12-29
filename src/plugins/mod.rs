@@ -15,14 +15,16 @@ mod engine;
 pub(crate) use engine::{begin_callback, lock_stats};
 #[cfg(multi_core)]
 pub(crate) use engine::{share_wait, wait_window};
-mod host;
 #[cfg(bridged)]
 pub mod bridge;
+mod host;
 #[cfg(plugin_host)]
 pub mod scan;
 mod window;
 pub use host::*;
 pub mod files;
+mod presets;
+pub use presets::{Presets, folder, folder_of, load_preset, presets_of, take_presets};
 #[cfg(not(target_arch = "wasm32"))]
 pub mod unpack;
 

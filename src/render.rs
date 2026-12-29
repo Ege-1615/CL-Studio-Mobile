@@ -404,12 +404,11 @@ fn engine(
     start: f64,
 ) -> Result<SongAudioEngine, RenderError> {
     // Its plugins are instances of its own, rendering offline from the live ones' state.
-    let built =
-        crate::plugins::rendering(|| {
-            // What does not play in the app is left out of the file too.
-            SongAudioEngine::with_samples(song, rate as f32, samples)
-                .or_else(|_| SongAudioEngine::playing(song, rate as f32, samples, None))
-        });
+    let built = crate::plugins::rendering(|| {
+        // What does not play in the app is left out of the file too.
+        SongAudioEngine::with_samples(song, rate as f32, samples)
+            .or_else(|_| SongAudioEngine::playing(song, rate as f32, samples, None))
+    });
     let mut engine = built.map_err(RenderError::Build)?;
     engine.set_loop(None);
     engine.play_past_song_end();
@@ -440,15 +439,23 @@ struct Pass {
 
 impl Pass {
     fn new(
-        engine: SongAudioEngine,
+        mut engine: SongAudioEngine,
         range: usize,
         tail: usize,
         end: usize,
         spec: &RenderSpec,
     ) -> Self {
+        // What the plugins' latency puts before the song's first sound.
+        let mut block = vec![0.0; 2 * BLOCK];
+        let mut early = engine.latency();
+        while early > 0 {
+            let frames = early.min(BLOCK);
+            engine.render(&mut block[..2 * frames], 2);
+            early -= frames;
+        }
         Self {
             engine,
-            block: vec![0.0; 2 * BLOCK],
+            block,
             done: 0,
             range,
             tail,

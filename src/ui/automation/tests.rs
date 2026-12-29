@@ -42,7 +42,7 @@ const LINE: points::Shape = points::Shape {
 };
 const TARGET: AutomationTarget = AutomationTarget {
     instance_id: 0,
-    param: 4,
+    param: 5,
 };
 
 fn p(tick: u32, value: u16) -> Point {
@@ -75,6 +75,8 @@ fn song(pts: &[Point]) -> (Song, ClipKey) {
 /// [`song`] with the lane on `target`.
 fn song_on(target: AutomationTarget, pts: &[Point]) -> (Song, ClipKey) {
     let mut song = Song::default();
+    // The param under test starts in the middle.
+    song.channels[0].params.0[5] = 0.5;
     let ch = &mut song.channels[0];
     ch.params.0[4] = 0.5;
     ch.add_automation_lane(target);
@@ -898,7 +900,7 @@ fn the_init_line_sits_at_1_minus_v_and_a_tail_past_every_point_spans_the_grid() 
     for ppp in [1.0, 2.0] {
         let px = 1.0 / ppp;
         let mut rig = Rig::at(&[p(0, 0), p(256, 32767)], ppp, rect_at(ppp));
-        rig.song.channels[0].params.0[4] = 0.25;
+        rig.song.channels[0].params.0[5] = 0.25;
         rig.frame(vec![]);
         // In the grid: the ruler's `menuFill` baseline spans the same width above it.
         let init: Vec<Rect> = (rig.rects(menu).into_iter())

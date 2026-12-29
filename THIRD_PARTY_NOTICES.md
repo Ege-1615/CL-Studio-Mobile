@@ -525,3 +525,11 @@ ptitSeb), the GNU C library (LGPL-2.1-or-later, Copyright the Free Software Foun
 the GCC Runtime Library Exception), as separate programs and libraries. The APK holds that C library's program loader.
 Wine, Box64 and the C library are changed as the scripts in `tools/wine` say; those, the sources' versions and the build
 are there and in `.github/workflows/wine-runtime.yml`, and the sources are linked from the runtime's release.
+
+## mda DX10
+
+WL Studio's `WL FM` (`crates/stock/src/synth.rs`) has the parameters of the mda DX10 synthesizer and follows its laws for
+them, so that a project's settings carry over. No code of it is included.
+
+> Copyright (c) 2008 Paul Kellett. mda VST Plug-ins, <http://mda.smartelectronix.com/>, released under the MIT license or the
+> GNU General Public License, version 2 or later.

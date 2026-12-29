@@ -33,7 +33,7 @@ use crate::song::points::{self, Point, PointKey};
 
 use crate::song::{
     AutomationTarget, Event as SongEvent, Lane, LaneKind, PPQ, Song, SynthKind, TEMPO_PARAM,
-    TimeSig, tempo_value,
+    TimeSig, master_pitch_value, tempo_value,
 };
 
 /// A Sampler channel's sample, for the caller to find.
@@ -47,6 +47,8 @@ pub struct SampleRef {
     pub root: u8,
     /// An audio clip channel's: its clips play it.
     pub audio: bool,
+    /// Played backwards.
+    pub reverse: bool,
     /// A key split's sample: it plays only the keys `lo..=hi`, beside the channel's other zones.
     pub zone: Option<(u8, u8)>,
 }
@@ -77,6 +79,7 @@ pub struct Imported {
 
 /// FL's event ids of the project's own controls, as an automation clip's link names them.
 const MAIN_VOLUME: u32 = 0x4000_0000;
+const MAIN_PITCH: u32 = 0x4000_0002;
 const MAIN_TEMPO: u32 = 0x4000_0005;
 
 /// Not an FL Studio project.
@@ -107,6 +110,7 @@ pub fn import(bytes: &[u8], factory: &Factory) -> Result<Imported, String> {
         let (lo, hi) = crate::song::TEMPO_RANGE;
         song.tempo_bpm = tempo.clamp(lo, hi);
     }
+    song.channels[0].params.0[PITCH] = master_pitch_value((project.pitch / 100.0) as f32);
     if let Some((num, steps)) = project.time_sig {
         song.time_sig = TimeSig {
             subdivision: steps,
@@ -118,16 +122,16 @@ pub fn import(bytes: &[u8], factory: &Factory) -> Result<Imported, String> {
         song: &mut song,
         channels: HashMap::new(),
         ppq: f64::from(file.ppq),
+        slots: HashMap::new(),
+        inserts: HashMap::new(),
     };
     built.channels();
     built.clips();
     built.audio_clips();
-    if major.is_some_and(|m| m >= 9) {
-        built.automation();
-    }
     let (channels, samples, natives) = built.instruments(factory, &mut notices);
     if major.is_some_and(|m| m >= 9) {
         built.effects(&channels, &mut notices);
+        built.automation();
     }
     Ok(Imported {
         song,
@@ -229,6 +233,8 @@ struct FlChannel {
     insert: Option<i32>,
     sample: Option<String>,
     root: Option<u8>,
+    /// Its sample is played backwards.
+    reverse: bool,
     state: Option<Vec<u8>>,
     automation: Option<Vec<u8>>,
     /// Off: muted.
@@ -292,6 +298,8 @@ struct Project {
     version: String,
     title: Option<String>,
     tempo: Option<f64>,
+    /// The main pitch, in cents.
+    pitch: f64,
     time_sig: Option<(u8, u8)>,
     channels: Vec<FlChannel>,
     patterns: HashMap<u16, Pattern>,
@@ -372,6 +380,7 @@ impl Project {
                 id::TEMPO => p.tempo = Some(f64::from(int(e)) / 1000.0),
                 id::TEMPO_COARSE => coarse = Some(f64::from(int(e))),
                 id::TEMPO_FINE => fine = Some(f64::from(int(e)) / 1000.0),
+                id::MAIN_PITCH => p.pitch = f64::from(int(e) as u16 as i16),
                 id::TITLE => p.title = Some(txt(e)),
                 id::TIME_NUM | id::TIME_DEN => {
                     let (num, den) = p.time_sig.get_or_insert((4, 4));
@@ -554,26 +563,40 @@ const INSERT_VOLUME: u8 = 192;
 impl Project {
     /// Param `param` of mixer insert `insert`'s slot `slot`: inserts are numbered from the first one's channel word on.
     fn mixer_param(&self, insert: i32, slot: u16, param: u8) -> Option<i32> {
-        let volumes = self.mixer.iter().filter(|m| m.1 == INSERT_VOLUME);
-        let first = volumes.map(|m| m.0 & !63).min()?;
+        let first = self.first_insert()?;
         let word = i32::from(first) + insert * 64 + i32::from(slot);
         let found = (self.mixer.iter()).find(|m| i32::from(m.0) == word && m.1 == param);
         found.map(|m| m.2)
     }
 
-    /// Whether the effect in `insert`'s slot `slot` is heard: its switch on and its mix above 0.
+    /// The channel word of the master insert's first slot: `0x2000`, from FL 25 on `0x7000`.
+    fn first_insert(&self) -> Option<u16> {
+        let volumes = self.mixer.iter().filter(|m| m.1 == INSERT_VOLUME);
+        volumes.map(|m| m.0 & !63).min()
+    }
+
+    /// The insert and slot a link's channel word names, where it is the mixer's.
+    fn mixer_place(&self, word: u16) -> Option<(i32, u16)> {
+        let first = self.first_insert().unwrap_or(0x2000);
+        let at = word.checked_sub(first)?;
+        Some((i32::from(at >> 6), at & 63))
+    }
+
+    /// Whether the effect in `insert`'s slot `slot` is heard: its switch on and its mix above 0, or moved by a clip.
     fn slot_on(&self, insert: i32, slot: u16) -> bool {
         let is = |param, v| self.mixer_param(insert, slot, param) == Some(v);
-        !is(SLOT_ON, 0) && !is(SLOT_MIX, 0)
+        let mixed = |&(_, target): &(u16, u32)| {
+            target as u16 == 0x1F00 | u16::from(SLOT_MIX)
+                && self.mixer_place((target >> 16) as u16) == Some((insert, slot))
+        };
+        !is(SLOT_ON, 0) && (!is(SLOT_MIX, 0) || self.links.iter().any(mixed))
     }
 
     /// Insert `insert`'s fader as a gain in dB: 0 at 12 800, +5.6 at its top, 16 000.
     fn insert_db(&self, insert: i32) -> f64 {
-        let volume = self.mixer_param(insert, 0, INSERT_VOLUME).unwrap_or(12_800);
-        match volume {
-            ..=0 => -120.0,
-            v => 57.8 * (f64::from(v.min(16_000)) / 12_800.0).log10(),
-        }
+        fader_db(f64::from(
+            self.mixer_param(insert, 0, INSERT_VOLUME).unwrap_or(12_800),
+        ))
     }
 }
 
@@ -608,6 +631,7 @@ impl FlChannel {
                 self.volume = at(4).map(f64::from);
                 self.range = self.pan.zip(self.volume);
             }
+            id::CH_FX_FLAGS => self.reverse = int(e) & 2 != 0,
             id::CH_VOL_WORD => self.volume = self.volume.or(Some(f64::from(int(e)))),
             id::CH_PAN_WORD => self.pan = self.pan.or(Some(f64::from(int(e)))),
             id::CH_VOL_BYTE => self.volume = self.volume.or(Some(f64::from(int(e)) * 100.0)),
@@ -790,6 +814,52 @@ struct Build<'a> {
     /// FL channel number → song channel.
     channels: HashMap<u16, usize>,
     ppq: f64,
+    /// The modules each mixer slot (insert, slot) became, as (channel, instance id), with FL's name of its plugin.
+    slots: HashMap<(i32, u16), (String, Vec<(usize, i32)>)>,
+    /// The channels that play through each mixer insert, with their own level in dB, the insert's left out.
+    inserts: HashMap<i32, Vec<(usize, f64)>>,
+}
+
+/// The channel param of a channel's Pitch Bend, which on the master is the song's pitch.
+const PITCH: usize = AutomationTarget::PITCH_BEND.param as usize;
+
+/// What a link's value 0..1 is to the param it drives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Law {
+    /// The same.
+    Plain,
+    Level,
+    Tempo,
+    /// An insert's fader, over a channel's own level in dB.
+    Fader(f64),
+    /// On or off.
+    Switch,
+    /// Between these.
+    Between(f64, f64),
+}
+
+impl Law {
+    fn of(self, v: f64) -> f32 {
+        match self {
+            Law::Plain => v as f32,
+            Law::Level => level_of(v * 12_800.0),
+            // FL's tempo clips span 10 to 522 BPM.
+            Law::Tempo => tempo_value(10.0 + v * 512.0),
+            Law::Fader(own) => {
+                level_of(10_000.0 * 10f64.powf((own + fader_db(v * 16_000.0)) / 20.0))
+            }
+            Law::Switch => f32::from(u8::from(v >= 0.5)),
+            Law::Between(lo, hi) => (lo + (hi - lo) * v) as f32,
+        }
+    }
+}
+
+/// An insert's fader at `v` as a gain in dB: 0 at 12 800, +5.6 at its top, 16 000.
+fn fader_db(v: f64) -> f64 {
+    match v {
+        ..1.0 => -120.0,
+        v => 57.8 * (v.min(16_000.0) / 12_800.0).log10(),
+    }
 }
 
 impl Build<'_> {
@@ -940,28 +1010,95 @@ impl Build<'_> {
         }
     }
 
-    /// The song channel and the param an automation clip linked to `target` drives: a channel's volume, pan or pitch
-    /// (FL's default range of 2 semitones each way is our Pitch Bend's), the project's tempo or main volume.
-    fn automated(&self, target: u32) -> Option<(usize, i32)> {
+    /// What an automation clip linked to `target` drives: a channel's volume, pan or pitch (FL's default range of 2
+    /// semitones each way is our Pitch Bend's) or its plugin's param, the project's tempo, main volume or main pitch, an
+    /// insert's fader, or a slot's switch, mix or plugin param.
+    fn automated(&self, target: u32) -> Vec<(usize, AutomationTarget, Law)> {
+        let own = |param: i32| AutomationTarget {
+            instance_id: 0,
+            param,
+        };
         match target {
-            MAIN_VOLUME => return Some((0, 0)),
-            MAIN_TEMPO => return Some((0, TEMPO_PARAM)),
+            MAIN_VOLUME => return vec![(0, own(0), Law::Level)],
+            MAIN_TEMPO => return vec![(0, own(TEMPO_PARAM), Law::Tempo)],
+            MAIN_PITCH => return vec![(0, AutomationTarget::PITCH_BEND, Law::Plain)],
             _ => {}
         }
-        let param = match target & 0xFFFF {
-            param @ (0 | 1) => param as i32,
-            4 => AutomationTarget::PITCH_BEND.param,
-            _ => return None,
+        let (word, param) = ((target >> 16) as u16, target as u16);
+        if let Some(&channel) = self.channels.get(&word).filter(|_| word < 0x2000) {
+            let driven = match param {
+                0 => Some((own(0), Law::Level)),
+                1 => Some((own(1), Law::Plain)),
+                4 => Some((AutomationTarget::PITCH_BEND, Law::Plain)),
+                // A plugin that is installed here plays itself.
+                0x8000.. => {
+                    let rack = &self.song.channels[channel].rack;
+                    let plugin = |m: &&crate::song::ModuleInstance| m.type_id == PLUGIN_INSTRUMENT;
+                    rack.modules.iter().find(plugin).map(|m| {
+                        let target = AutomationTarget {
+                            instance_id: m.instance_id,
+                            param: i32::from(param & 0x7FFF) + 1,
+                        };
+                        (target, Law::Plain)
+                    })
+                }
+                _ => None,
+            };
+            return driven
+                .map(|(t, law)| (channel, t, law))
+                .into_iter()
+                .collect();
+        }
+        let Some(place) = self.project.mixer_place(word) else {
+            return Vec::new();
         };
-        let channel = self.channels.get(&((target >> 16) as u16))?;
-        Some((*channel, param))
+        if param == 0x1F00 | u16::from(INSERT_VOLUME) {
+            let channels = self.inserts.get(&place.0).into_iter().flatten();
+            return channels
+                .map(|&(c, db)| (c, own(0), Law::Fader(db)))
+                .collect();
+        }
+        let Some((name, modules)) = self.slots.get(&place) else {
+            return Vec::new();
+        };
+        let driven = match param {
+            0x1F00 => Some((0, Law::Switch)),
+            0x1F01 => Some((AutomationTarget::MIX, Law::Plain)),
+            0x8000.. => {
+                let param = param & 0x7FFF;
+                // A third-party plugin's params are in its own order.
+                let theirs = |&(c, id): &(usize, i32)| {
+                    let module = self.song.channels[c].rack.get(id);
+                    let plugin = module.and_then(|m| m.file.plugin.as_deref());
+                    plugin.is_some_and(|p| crate::plugins::builtin::of(p).is_none())
+                };
+                let own =
+                    (modules.iter().all(theirs)).then_some((usize::from(param) + 1, 0.0, 1.0));
+                (natives::driven(name, param).or(own))
+                    .map(|(param, lo, hi)| (param as i32, Law::Between(lo, hi)))
+            }
+            _ => None,
+        };
+        let Some((param, law)) = driven else {
+            return Vec::new();
+        };
+        let target = |instance_id| AutomationTarget { instance_id, param };
+        (modules.iter())
+            .map(|&(c, id)| (c, target(id), law))
+            .collect()
     }
 
-    /// Automation clips of a channel's volume, pan or pitch, of the tempo or of the main volume: a lane of that param,
-    /// its points as FL has them (no curve shapes).
+    /// The automation clips of what [`Self::automated`] knows: a lane of that param, its points as FL has them (no curve
+    /// shapes).
     fn automation(&mut self) {
         let project = self.project;
-        for item in project.playlist() {
+        // The channels' own volume first: an insert's fader moves the same param where no clip does.
+        let mut levels = HashSet::new();
+        let fader = |target: u32| target & 0xFFFF == 0x1F00 | u32::from(INSERT_VOLUME);
+        for (item, faders) in [false, true]
+            .iter()
+            .flat_map(|&f| project.playlist().iter().map(move |i| (i, f)))
+        {
             let Err(auto) = item.source else { continue };
             let Some(clip) = project.channels.iter().find(|c| c.iid == auto) else {
                 continue;
@@ -976,10 +1113,17 @@ impl Build<'_> {
                     *value = ((min + *value * (max - min)) / 12800.0).clamp(0.0, 1.0);
                 }
             }
-            for &(_, target) in project.links.iter().filter(|(c, _)| *c == auto) {
-                let Some((c, param)) = self.automated(target) else {
-                    continue;
-                };
+            let links = project.links.iter().filter(|(c, _)| *c == auto);
+            let links = links.filter(|(_, target)| fader(*target) == faders);
+            let mut driven: Vec<_> = links
+                .flat_map(|&(_, target)| self.automated(target))
+                .collect();
+            if faders {
+                driven.retain(|(c, ..)| !levels.contains(c));
+            } else {
+                levels.extend(driven.iter().filter(|d| d.2 == Law::Level).map(|d| d.0));
+            }
+            for (c, target, law) in driven {
                 let start = self.ticks(f64::from(item.pos));
                 let visible = self.beats(f64::from(item.len.max(1)));
                 let offset = item.window.map_or(0.0, |(a, _)| a);
@@ -993,27 +1137,15 @@ impl Build<'_> {
                 let start_point = cut.or(last.map(|(_, value)| (offset, value)));
                 let pts: Vec<Point> = (start_point.iter().chain(&points))
                     .filter(|(beat, _)| *beat + 1e-9 >= offset && *beat - offset <= visible + 1e-9)
-                    .map(|&(beat, value)| {
-                        let value = match param {
-                            0 => level_of(value * 12800.0),
-                            // FL's tempo clips span 10 to 522 BPM.
-                            TEMPO_PARAM => tempo_value(10.0 + value * 512.0),
-                            _ => value as f32,
-                        };
-                        Point {
-                            tick: ((beat - offset) * f64::from(PPQ)).round() as u32,
-                            value: points::raw(value.clamp(0.0, 1.0)),
-                            ..Default::default()
-                        }
+                    .map(|&(beat, value)| Point {
+                        tick: ((beat - offset) * f64::from(PPQ)).round() as u32,
+                        value: points::raw(law.of(value).clamp(0.0, 1.0)),
+                        ..Default::default()
                     })
                     .collect();
                 if pts.is_empty() {
                     continue;
                 }
-                let target = AutomationTarget {
-                    instance_id: 0,
-                    param,
-                };
                 let channel = &mut self.song.channels[c];
                 if !channel.lanes.iter().any(|l| l.target == Some(target)) {
                     channel.add_automation_lane(target);
@@ -1053,6 +1185,7 @@ impl Build<'_> {
                     path,
                     root: ch.root.unwrap_or(60),
                     audio,
+                    reverse: ch.reverse,
                     zone: None,
                 })
             };
@@ -1070,6 +1203,7 @@ impl Build<'_> {
                             path: child.sample.clone()?,
                             root: child.root.unwrap_or(60),
                             audio: false,
+                            reverse: child.reverse,
                             zone: Some(child.keys()),
                         })
                     }));
@@ -1102,8 +1236,39 @@ impl Build<'_> {
                         });
                         continue;
                     }
-                    let loaded =
-                        gm::stand_in_notes(self.song, i, &[&name, &plugin], Some(&plugin), factory);
+                    if let Some(path) = natives::sample(&ch.plugin, state) {
+                        samples.push(SampleRef {
+                            channel: i,
+                            path,
+                            root: 60,
+                            audio: false,
+                            reverse: false,
+                            zone: None,
+                        });
+                        continue;
+                    }
+                    if let Some((ours, whole)) = natives::synth(&ch.plugin, &name, state) {
+                        if !whole {
+                            let shown = &ours.name;
+                            notices.push(format!(
+                                "{name}: {plugin} as {shown}, its settings can't be read"
+                            ));
+                        }
+                        files.push(NativeRef {
+                            channel: i,
+                            plugin,
+                            generator: natives::Generator::Plugin(ours),
+                        });
+                        continue;
+                    }
+                    let preset = natives::preset(&ch.plugin, state).unwrap_or_default();
+                    let names = [&name, preset.as_str(), &plugin];
+                    let names = if preset.is_empty() {
+                        &[names[0], names[2]][..]
+                    } else {
+                        &names
+                    };
+                    let loaded = gm::stand_in_notes(self.song, i, names, Some(&plugin), factory);
                     notices.push(format!("{name}: {plugin} replaced by {loaded}"));
                 }
             }
@@ -1146,8 +1311,9 @@ impl Build<'_> {
             let db = project.insert_db(insert);
             for &c in &channels {
                 let level = &mut self.song.channels[c].params.0[0];
+                let now = f64::from(crate::content::kits::level_db(*level));
+                self.inserts.entry(insert).or_default().push((c, now));
                 if db.abs() > 0.05 {
-                    let now = f64::from(crate::content::kits::level_db(*level));
                     *level = level_of(10_000.0 * 10f64.powf((now + db) / 20.0));
                 }
             }
@@ -1176,6 +1342,16 @@ impl Build<'_> {
                 let ours = |id: u16| crate::params::module_spec(id).map_or("", |s| s.display_name);
                 match (native, wrapped) {
                     (Some(natives::Slot::Plugin(plugin)), _) => {
+                        for &c in &channels {
+                            let id = plugin_module(self.song, c, PLUGIN_EFFECT, (*plugin).clone());
+                            added.push((c, id));
+                        }
+                    }
+                    (Some(natives::Slot::Like(plugin)), _) => {
+                        notices.push(format!(
+                            "{where_}: {} as {}, its settings can't be read",
+                            effect.name, plugin.name
+                        ));
                         for &c in &channels {
                             let id = plugin_module(self.song, c, PLUGIN_EFFECT, (*plugin).clone());
                             added.push((c, id));
@@ -1225,22 +1401,18 @@ impl Build<'_> {
                         (None, _) => notices.push(format!("{where_}: {} dropped", effect.name)),
                     },
                 }
-                // The slot's mix, where the effect has a dry and a wet level of its own.
+                // The slot's mix: how much of the effect is heard.
                 let mix = project.mixer_param(insert, effect.slot, SLOT_MIX);
                 let mix = mix.map_or(1.0, |v| (v as f32 / 12_800.0).clamp(0.0, 1.0));
                 for &(c, id) in added.iter().filter(|_| mix < 1.0) {
-                    let Some(module) = self.song.channels[c].rack.get_mut(id) else {
-                        continue;
-                    };
-                    match module.type_id {
-                        honeydew_audio::lemon::REVERB => {
-                            module.params[11] = 0.8 * (1.0 - mix) + module.params[11] * mix;
-                            module.params[13] *= mix;
-                        }
-                        18 => module.params[4] *= mix,
-                        _ => {}
+                    if let Some(module) = self.song.channels[c].rack.get_mut(id) {
+                        module.common.0[1] = mix;
                     }
                 }
+                (self.slots).insert(
+                    (insert, effect.slot),
+                    (effect.plugin.clone(), added.clone()),
+                );
                 for (c, id) in added.into_iter().filter(|_| !on) {
                     let module = self.song.channels[c].rack.get_mut(id);
                     if let Some(enable) = module.and_then(|m| m.params.first_mut()) {

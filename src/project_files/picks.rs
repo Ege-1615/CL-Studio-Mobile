@@ -126,7 +126,11 @@ fn is(name: &Path, ext: &str) -> bool {
 /// loader takes ([`named_file`]) is not, nor a `.fst`, which names no module (only 3x Osc lists them).
 pub fn fits(name: &Path, type_id: Option<u16>, read: impl FnOnce() -> Option<Vec<u8>>) -> bool {
     match type_id {
-        Some(t) if !named_file(name, t) && !is(name, FST_EXT) => {
+        Some(t)
+            if !named_file(name, t)
+                && !is(name, FST_EXT)
+                && !super::plugin_presets::is_plugin_preset(name) =>
+        {
             read().is_some_and(|b| crate::flm::preset_fits(&b, t))
         }
         _ => true,
@@ -169,6 +173,16 @@ pub fn load_pick(
         };
         (preset.file.preset_name, preset.file.category) = (import.name, import.category);
         module.load_preset(preset);
+        return Ok(());
+    }
+    if let Some(plugin) = module.file.plugin.as_deref_mut().filter(|_| is_plugin(t))
+        && super::plugin_presets::is_plugin_preset(path)
+    {
+        // One of its maker's own: its state, and what the params are then is the plugin's to say.
+        plugin.state = super::plugin_presets::state(&plugin.format, bytes)?.into();
+        plugin.params.clear();
+        let stem = path.file_stem().unwrap_or_default();
+        module.file.preset_name = stem.to_string_lossy().into_owned();
         return Ok(());
     }
     let preset = crate::flm::read_preset(bytes, Some(t)).map_err(|e| e.to_string())?;

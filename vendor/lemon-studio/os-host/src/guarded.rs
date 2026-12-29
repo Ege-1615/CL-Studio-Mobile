@@ -266,6 +266,15 @@ impl<P: Plugin> Plugin for Guarded<P> {
     fn take_param_events(&mut self) -> Vec<ParamEvent> {
         self.run(Vec::new(), |p| p.take_param_events())
     }
+    fn presets(&self) -> Vec<String> {
+        self.look(Vec::new(), |p| p.presets())
+    }
+    fn load_preset(&mut self, index: usize) -> bool {
+        self.run(false, |p| p.load_preset(index))
+    }
+    fn refresh(&mut self) {
+        self.run((), |p| p.refresh())
+    }
     fn take_automation_requests(&mut self) -> Vec<u32> {
         self.run(Vec::new(), |p| p.take_automation_requests())
     }

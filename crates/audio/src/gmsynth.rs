@@ -563,6 +563,8 @@ pub struct GmSynth {
     filter: &'static FilterTable,
     /// Channel Pitch Bend v and mod wheel (CC #1) v.
     bend: f32,
+    /// The song's master pitch, semitones.
+    tuning: f32,
     wheel: f32,
     /// `CSTM`: PB RANGE R in semitones, MW AMOUNT, MW DEST item.
     pb_range: f32,
@@ -605,6 +607,7 @@ impl GmSynth {
             wave_b: shape(DEFAULT_SHAPE),
             filter: FILTER_TABLE.get_or_init(FilterTable::build),
             bend: 0.5,
+            tuning: 0.0,
             wheel: 0.0,
             pb_range: PB_RANGES[1],
             mw_amount: 0.5,
@@ -707,7 +710,7 @@ impl GmSynth {
         c.gain_b = g * (2.0 * v[13] - 1.0);
         c.noise = v[20] * v[20];
         c.ratio_b = ratio_b(v);
-        c.offset = transpose_step(v[28]) + self.pb_range * (2.0 * self.bend - 1.0);
+        c.offset = transpose_step(v[28]) + self.pb_range * (2.0 * self.bend - 1.0) + self.tuning;
         c.slide = v[29];
 
         // EG depth c = 2v40 − 1 by int(2·v41): Filter c³, Osc. Mod |c|·c, Pitch 12·c·|c| st.
@@ -1041,6 +1044,10 @@ impl Instrument for GmSynth {
     }
 
     /// Slides add to every voice's pitch (from the next block), velocity gain (smoothed as a velocity is) and pan.
+    fn set_tuning(&mut self, semitones: f32) {
+        self.tuning = semitones;
+    }
+
     fn set_slide(&mut self, pitch: f32, pan: f32, velocity: f32) {
         let finite = |value: f32| if value.is_finite() { value } else { 0.0 };
         let p = finite(pitch);

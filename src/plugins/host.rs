@@ -29,7 +29,7 @@ use crate::song::{Channel, ModuleInstance, Rack, Song};
 const START_RATE: u32 = 48_000;
 
 /// A plugin file of the scan, loaded the first time one of its plugins is created.
-struct FileLib {
+pub(super) struct FileLib {
     path: PathBuf,
     #[cfg_attr(not(plugin_host), allow(dead_code))]
     format: Format,
@@ -52,10 +52,10 @@ impl FileLib {
 }
 
 /// A plugin the scan found, or a built-in one.
-struct Entry {
-    desc: Descriptor,
-    file: Arc<FileLib>,
-    builtin: bool,
+pub(super) struct Entry {
+    pub(super) desc: Descriptor,
+    pub(super) file: Arc<FileLib>,
+    pub(super) builtin: bool,
 }
 
 /// The built-in plugins' entries ([`builtin::all`]), listed before the scan's.
@@ -74,30 +74,32 @@ fn builtin_entries() -> Vec<Entry> {
 }
 
 /// A plugin module's instance.
-struct Hosted {
-    plugin: SharedPlugin,
+pub(super) struct Hosted {
+    pub(super) plugin: SharedPlugin,
     /// `format:id`.
-    uid: String,
+    pub(super) uid: String,
     /// The plugin's param ids, in its list order: module param `1 + i` is `ids[i]`.
-    ids: Vec<u32>,
-    params: Arc<ParamShared>,
+    pub(super) ids: Vec<u32>,
+    pub(super) params: Arc<ParamShared>,
     /// The module's params `1..` as the last sync saw them: a change there is the song's (an undo, a remote edit) and
     /// goes to the plugin.
-    song_values: Vec<f32>,
-    window: Option<EditorWindow>,
+    pub(super) song_values: Vec<f32>,
+    pub(super) window: Option<EditorWindow>,
     /// A built-in plugin's editor, drawn into its rack card: its id and scale ([`lemon_editor`]).
-    embedded: Option<(u32, f32)>,
-    name: String,
+    pub(super) embedded: Option<(u32, f32)>,
+    pub(super) name: String,
     /// Its crash was reported.
-    stopped: bool,
+    pub(super) stopped: bool,
     /// Its editor failed to open (an X error, no X display, the plugin refused): why; it is not offered again.
-    editor_failed: Option<String>,
+    pub(super) editor_failed: Option<String>,
     /// The card keeps its last successful reads while the audio thread holds the plugin lock.
-    card_info: Option<Info>,
-    card_text: HashMap<usize, (f32, String)>,
+    pub(super) card_info: Option<Info>,
+    pub(super) card_text: HashMap<usize, (f32, String)>,
     /// The module's state it was started from: a copy of the module (a channel's clone, a paste) shares it, and starts
     /// from this instance's state now instead.
-    origin: Arc<[u8]>,
+    pub(super) origin: Arc<[u8]>,
+    /// When its params are to be read again, the next last ([`Hosted::follow`]).
+    pub(super) follow: Vec<std::time::Instant>,
 }
 
 impl Drop for Hosted {
@@ -110,7 +112,7 @@ impl Drop for Hosted {
 /// The start of a song's third-party plugins, one a frame: a big one takes seconds, and a song with many froze the app's
 /// window until the last was in.
 #[derive(Default)]
-struct Load {
+pub(super) struct Load {
     /// Until each is in.
     on: bool,
     /// The song's plugins were counted ([`sync`]).
@@ -125,30 +127,33 @@ struct Load {
 }
 
 #[derive(Default)]
-struct Host {
-    entries: Vec<Entry>,
+pub(super) struct Host {
+    pub(super) entries: Vec<Entry>,
     #[cfg(plugin_host)]
-    cache: Cache,
-    live: HashMap<(i32, i32), Hosted>,
+    pub(super) cache: Cache,
+    pub(super) live: HashMap<(i32, i32), Hosted>,
     /// Instances whose module left the song (a delete, an undo): an undo or redo that brings it back finds it here.
-    parked: HashMap<(i32, i32), Hosted>,
+    pub(super) parked: HashMap<(i32, i32), Hosted>,
     /// Instances to destroy once no engine holds them.
-    retired: Vec<SharedPlugin>,
+    pub(super) retired: Vec<SharedPlugin>,
     /// Modules whose plugin is missing or did not start, and why; tried again after a song load or a rescan.
-    failed: HashMap<(i32, i32), String>,
-    notices: BTreeSet<String>,
+    pub(super) failed: HashMap<(i32, i32), String>,
+    pub(super) notices: BTreeSet<String>,
     /// A song's plugins start one a frame ([`begin_load`], WL Studio).
-    load: Load,
+    pub(super) load: Load,
     /// The slide range the user gave each plugin, by `format:id` ([`super::SLIDE_RANGES`]).
-    slides: BTreeMap<String, u8>,
-    slides_changed: bool,
-    rate: u32,
-    rendering: bool,
+    pub(super) slides: BTreeMap<String, u8>,
+    pub(super) slides_changed: bool,
+    pub(super) rate: u32,
+    pub(super) rendering: bool,
     #[cfg(plugin_host)]
-    scan: Option<mpsc::Receiver<Cache>>,
+    pub(super) scan: Option<mpsc::Receiver<Cache>>,
     /// A scan asked for while one ran, started when it ends: its folders, `all`, the scanner.
     #[cfg(plugin_host)]
-    queued: Option<(Vec<PathBuf>, bool, PathBuf)>,
+    pub(super) queued: Option<(Vec<PathBuf>, bool, PathBuf)>,
+    /// The presets plugins told ([`super::take_presets`]), and the plugins that did, by `format:id`.
+    pub(super) presets: Vec<super::Presets>,
+    pub(super) told: std::collections::HashSet<String>,
 }
 
 thread_local! {
@@ -158,7 +163,7 @@ thread_local! {
     });
 }
 
-fn with<R>(f: impl FnOnce(&mut Host) -> R) -> R {
+pub(super) fn with<R>(f: impl FnOnce(&mut Host) -> R) -> R {
     HOST.with_borrow_mut(f)
 }
 
@@ -397,6 +402,7 @@ pub fn instantiate(channel_id: i32, instance_id: i32, uid: &str) -> Result<Modul
             params: infos,
         }));
         let params = host.shared(uid, &values);
+        let told = plugin.clone();
         host.live.insert(
             (channel_id, instance_id),
             Hosted {
@@ -413,8 +419,10 @@ pub fn instantiate(channel_id: i32, instance_id: i32, uid: &str) -> Result<Modul
                 card_info: None,
                 card_text: HashMap::new(),
                 origin: state,
+                follow: Vec::new(),
             },
         );
+        host.note_presets(uid, &told);
         Ok(module)
     })
 }
@@ -461,7 +469,7 @@ pub fn set_slide_range(uid: &str, semitones: u8) {
 }
 
 /// Creates plugin `desc` of `file`, restores `state`, activates it at `rate`.
-fn start_instance(
+pub(super) fn start_instance(
     file: &FileLib,
     desc: &Descriptor,
     state: Option<&[u8]>,
@@ -560,7 +568,7 @@ impl Host {
         self.cache = cache;
     }
 
-    fn rate_or_start(&self) -> u32 {
+    pub(super) fn rate_or_start(&self) -> u32 {
         if self.rate > 0 { self.rate } else { START_RATE }
     }
 
@@ -619,7 +627,10 @@ impl Host {
         let shared = self.shared(&desc.uid(), &values);
         if let Ok(mut p) = plugin.lock() {
             for (i, id) in ids.iter().enumerate() {
-                if let Some(&v) = saved.get(id).filter(|&&v| v != values[i]) {
+                // The state has the values already, but for their rounding: a plugin whose first param picks its preset
+                // would load that again, over the settings the state holds.
+                let differs = |v: &&f32| (**v - values[i]).abs() > 1e-4;
+                if let Some(&v) = saved.get(id).filter(differs) {
                     p.set_param(*id, f64::from(v));
                     shared.known(i, v);
                 }
@@ -640,6 +651,7 @@ impl Host {
             editor_failed: None,
             card_info: None,
             card_text: HashMap::new(),
+            follow: Vec::new(),
         })
     }
 }
@@ -712,6 +724,7 @@ pub fn sync(song: &Song) {
                 }
                 match host.revive(module) {
                     Ok(hosted) => {
+                        host.note_presets(&hosted.uid, &hosted.plugin);
                         host.live.insert(key, hosted);
                     }
                     Err(why) => {
@@ -777,7 +790,7 @@ pub fn skip_loading() {
 /// Whether the song changed (a repair of what was read, no undo step).
 pub fn adopt_params(song: &mut Song) -> bool {
     with(|host| {
-        let mut changed = false;
+        let (mut changed, mut moved) = (false, false);
         for channel in &mut song.channels {
             let channel_id = channel.id;
             for module in channel
@@ -790,6 +803,19 @@ pub fn adopt_params(song: &mut Song) -> bool {
                     continue;
                 };
                 if !song_values(module, &hosted.ids).is_empty() || hosted.ids.is_empty() {
+                    // A preset of its own moved them.
+                    let Some(values) = hosted.followed() else {
+                        continue;
+                    };
+                    for (i, &v) in values.iter().enumerate() {
+                        hosted.params.known(i, v);
+                    }
+                    if module.params[1..] != values[..] {
+                        module.params.truncate(1);
+                        module.params.extend(&values);
+                        moved = true;
+                    }
+                    hosted.song_values = values;
                     continue;
                 }
                 let saved = saved_params(module);
@@ -809,8 +835,19 @@ pub fn adopt_params(song: &mut Song) -> bool {
                 hosted.song_values = module.params.iter().skip(1).copied().collect();
                 changed = true;
             }
+            // The tracks of an import's automation take the params' names once they are known.
+            if changed {
+                for i in 0..channel.lanes.len() {
+                    let lane = &channel.lanes[i];
+                    let Some(target) = lane.target.filter(|_| lane.label.is_empty()) else {
+                        continue;
+                    };
+                    let label = channel.automation_label(target).unwrap_or_default();
+                    channel.lanes[i].label = label;
+                }
+            }
         }
-        changed
+        changed || moved
     })
 }
 
@@ -1040,6 +1077,10 @@ pub fn load_preset_state(channel_id: i32, module: &ModuleInstance) {
             }
         }
         hosted.origin = plugin_ref.state.clone();
+        // One of its maker's own files holds no list of the params.
+        if plugin_ref.params.is_empty() {
+            hosted.follow();
+        }
     });
 }
 

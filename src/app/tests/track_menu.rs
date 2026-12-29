@@ -489,7 +489,10 @@ fn a_playlist_delete_that_empties_a_channel_asks_before_anything_goes() {
     delete(&mut rig, vec![drums, second, third]);
     assert_eq!(
         rig.message(),
-        ["Delete the 3 clips?", "This leaves \"Drums\", 2 lanes empty."]
+        [
+            "Delete the 3 clips?",
+            "This leaves \"Drums\", 2 lanes empty."
+        ]
     );
     rig.answer(false);
     // Live, the delete waits for the answer: delete and yes are one change, one step of the session's undo.

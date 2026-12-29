@@ -11,6 +11,8 @@ pub enum AddChannelPick {
     Kind(ChannelKind),
     /// An installed instrument plugin's `format:id` UID.
     Plugin(&'static str),
+    /// A DW Sampler, with the instrument builder over it: a `.dwp` of the user's own samples (WL Studio).
+    DwpCreator,
 }
 
 /// Channel and synth kinds, followed by installed instrument plugins.
@@ -31,6 +33,13 @@ pub fn add_channel_menu() -> Vec<PopupItem<AddChannelPick>> {
         column(1, "Synth:", &synths),
     ]
     .concat();
+    let creator = PopupItem::new(
+        AddChannelPick::DwpCreator,
+        1,
+        synths.len() + 1,
+        "DWP creator",
+    );
+    items.push(creator);
     items.push(PopupItem::header(2, 0, "Plugins:"));
     let bundled = (plugins::builtin::all().iter())
         .filter(|p| p.instrument())
@@ -95,6 +104,7 @@ mod tests {
                 (1, 6, "Slicer"),
                 (1, 7, "3x Osc"),
                 (1, 8, "SoundFont Player"),
+                (1, 9, "DWP creator"),
             ]
         );
     }

@@ -41,6 +41,7 @@ use crate::zip::Entry;
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::share;
+pub mod plugin_presets;
 mod presets;
 pub use presets::{
     CHORD_SETS_FOLDER, CHORDS_EXT, DRUMSET_EXT, DRUMSETS_FOLDER, FLGSYNTH_EXT, FLMS_EXT,
@@ -919,6 +920,11 @@ impl ProjectFiles {
     /// Changes with every save and every copy kept in the library.
     pub fn library_changes(&self) -> u64 {
         self.library_changes
+    }
+
+    /// A file came or went in the user folder: the lists read it again.
+    pub(crate) fn library_changed(&mut self) {
+        self.library_changes += 1;
     }
 
     /// `Restore demo songs`' copy: our demo songs over the library's ([`crate::content::restore_demo_songs`]), a

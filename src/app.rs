@@ -2980,18 +2980,24 @@ impl HoneydewApp {
         // After every live key of the frame, and the channel the header picked.
         self.record_notes(jumped, tick);
         self.send_disarm();
+        // A plugin's preset picked in the browser, with its plugin (WL Studio).
+        actions.add = (self.pc.browser.add.take())
+            .map(AddChannelPick::Plugin)
+            .or(actions.add);
         if let Some(pick) = actions.add {
             match pick {
                 AddChannelPick::Kind(kind) => self.add_channel(kind, tick),
                 AddChannelPick::Plugin(uid) => {
                     self.insert_plugin_channel(self.song.channels.len(), uid, tick)
                 }
+                AddChannelPick::DwpCreator => self.dwp_creator(self.song.channels.len(), tick),
             }
         }
         if let Some((at, pick)) = actions.insert {
             match pick {
                 AddChannelPick::Kind(kind) => self.insert_channel(at, kind, tick),
                 AddChannelPick::Plugin(uid) => self.insert_plugin_channel(at, uid, tick),
+                AddChannelPick::DwpCreator => self.dwp_creator(at, tick),
             }
         }
         if let Some((channel, lane, op)) = actions.track {

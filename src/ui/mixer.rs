@@ -27,7 +27,7 @@ use honeydew_audio::device::{ModuleMeter, RELEASE_DB_PER_S};
 use crate::icons::draw_icon;
 use crate::metrics::{FontSize, Metrics};
 use crate::midi::links;
-use crate::params::{CHANNEL_PARAMS, Fmt, Sign};
+use crate::params::{CHANNEL_PARAMS, Fmt, MASTER_PITCH, Sign};
 use crate::song::{AutomationTarget, ChannelKind, Song};
 use crate::theme::{DISABLED_ALPHA, RECORD_COLOR, channel_color};
 use crate::ui::UiCtx;
@@ -51,8 +51,10 @@ const FADER: NodeId = 0;
 const KNOB: NodeId = 1;
 const MUTE: NodeId = 2;
 const SOLO: NodeId = 3;
+/// The master's: the song's pitch, beside its pan.
+const PITCH: NodeId = 4;
 /// The bottom cell: the channel icon, filled with the channel colour when the strip is selected.
-const CELL: NodeId = 4;
+const CELL: NodeId = 8;
 const SPACER: NodeId = 5;
 /// The name slot: the top 0.75 U, the strip's width, shown at every height.
 const NAME: NodeId = 6;
@@ -111,8 +113,8 @@ fn strip_tree(h: f32, master: bool) -> Node {
         Node::leaf(NAME).h(Size::U(0.75)),
         Node::leaf(FADER).w(Size::Percent(60.0)).visible(h > 4.0),
         Node::leaf(SPACER).visible(h <= 4.0),
-        Node::leaf(KNOB)
-            .w(Size::Percent(80.0))
+        Node::hstack([Node::leaf(KNOB), Node::leaf(PITCH).visible(master)])
+            .w(Size::Percent(if master { 96.0 } else { 80.0 }))
             .h(Size::U(2.0))
             .visible(h > 7.5),
         Node::hstack([
@@ -248,7 +250,7 @@ pub fn show(
         if let Some(p) = tap
             && strip.contains(p)
             && !(placed.iter())
-                .any(|&(leaf, r)| (leaf <= SOLO || leaf == UNSOLO) && (r / ppp).contains(p))
+                .any(|&(leaf, r)| (leaf <= PITCH || leaf == UNSOLO) && (r / ppp).contains(p))
         {
             state.selected = Some(i);
             state.peak.clipped &= !master;
@@ -310,6 +312,12 @@ pub fn show(
                     };
                     let pan = |v| CHANNEL_PARAMS[1].display_text(v);
                     widgets::knob(&mut ui, cx, &c, &mut params[1], pan).changed()
+                }
+                // The song's pitch: its text beside the pan's knob, which has none.
+                PITCH => {
+                    let c = control("", 0.5);
+                    let pitch = |v| MASTER_PITCH.display_text(v);
+                    widgets::knob(&mut ui, cx, &c, &mut params[4], pitch).changed()
                 }
                 // Dot up = not muted: the inverted pill, bound to the Mute param itself.
                 MUTE => {
@@ -546,12 +554,20 @@ mod tests {
     #[test]
     fn the_master_strip_has_unsolo_all_in_the_mute_solo_row() {
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(UNIT, 12.0 * U));
-        assert_eq!(ids(12.0 * U, true), [NAME, FADER, KNOB, UNSOLO, CELL]);
-        assert_eq!(ids(10.5 * U, true), [NAME, FADER, KNOB, CELL]);
+        assert_eq!(
+            ids(12.0 * U, true),
+            [NAME, FADER, KNOB, PITCH, UNSOLO, CELL]
+        );
+        assert_eq!(ids(10.5 * U, true), [NAME, FADER, KNOB, PITCH, CELL]);
         let (master, other) = (place_strip(rect, U, true), place_strip(rect, U, false));
-        for id in [NAME, FADER, KNOB, CELL] {
+        for id in [NAME, FADER, CELL] {
             assert_eq!(rect_of(&master, id), rect_of(&other, id), "{id}");
         }
+        // The song's pitch is beside its pan, in the others' knob row.
+        let shown = |placed: &_, id| rect_of(placed, id).expect("shown");
+        let (pan, pitch) = (shown(&master, KNOB), shown(&master, PITCH));
+        assert_eq!(pan.y_range(), shown(&other, KNOB).y_range());
+        assert!(pitch.y_range() == pan.y_range() && pitch.left() >= pan.right());
     }
 
     #[test]

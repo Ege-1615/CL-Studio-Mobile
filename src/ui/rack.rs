@@ -906,12 +906,12 @@ fn modulator_menu(recent: bool, target: bool, controller: bool) -> [PopupItem<Ca
 }
 
 /// A DW Sampler's ≡ menu item after [`card_menu`]'s, under `Set Range` (and `Set Full Range` while it shows):
-/// `New from samples…`, the instrument builder, which picks files with the desktop's dialogs. None elsewhere.
+/// `New from samples…`, the instrument builder. None on the web, which has no folders.
 fn builder_item(full: bool) -> Option<PopupItem<CardAction>> {
     let row = if full { 5 } else { 6 };
     let label = "New from samples…";
-    let desktop = cfg!(not(any(target_arch = "wasm32", mobile)));
-    desktop.then(|| PopupItem::new(CardAction::NewFromSamples, 0, row, label))
+    let files = cfg!(not(target_arch = "wasm32"));
+    files.then(|| PopupItem::new(CardAction::NewFromSamples, 0, row, label))
 }
 
 /// The Modulator `modulator` of a channel whose targets are `modulations` drives `to` (a channel id and a param), or

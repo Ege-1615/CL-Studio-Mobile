@@ -57,6 +57,25 @@ Windows version, and since 0.6.13, as an experiment, on 64-bit Android phones.
 
 <p align="center"><img src="assets/screenshots/wl-studio-pc.webp" width="100%" alt="The PC interface: toolbar, browser, playlist, and the piano roll, the mixer and the Channel Rack in windows"></p>
 
+- **Twenty plugins of WL Studio's own**, on every platform, under Add module > WL STUDIO PLUGINS: `WL Beat Bender` (time and
+  volume patterns: repeats, half speed, reverse, scratches, tape stops, gates and pumps), Red Drive, Shaper, Auto Pan, Deep
+  Flanger, Crusher, Multi Filter, Frequency Shifter, Pitch Shifter, Band Splitter, Bass Lifter, Band Delay, XY Effects, Amp
+  Rack and Utility, and the instruments Analog, FM, String, Additive and Drum Synth. A search for an FL Studio plugin's name
+  finds what does its job here.
+- **An FLP's own plugins are replaced by these:** Gross Beat comes with the project's own patterns, and Blood Overdrive,
+  WaveShaper, PanOMatic, Flangus, Effector, Pitch Shifter and DX10 with their settings. The others get ours at settings of
+  its own, and the summary says so: FL's stay in a form that can't be read. None is a copy, so they sound alike, not the same.
+- **Master pitch:** a knob beside the master's pan in the mixer and in the PC toolbar, an octave each way. Its menu's `Add
+  automation track`, or the master track's `Add Pitch track`, moves it over the song. An FLP's main pitch and its automation
+  clips come along, and so do the clips that move a mixer slot's mix, switch or plugin, or an insert's fader.
+- **Reverse:** an audio clip's `More...` > `Reverse`, and `Reverse sample` in a DW Sampler channel's track menu. A sample
+  reversed in an FLP plays reversed.
+- **Plugin presets:** each plugin has a folder `VSTS/<plugin>/Presets` in the user folder, which lists the presets it tells
+  the app of; put its `.vstpreset`, `.fxp` or `.fxb` files there too. The PC browser shows them under `VSTS` (a double click
+  adds the plugin with the preset), and on both interfaces the preset name on the plugin's card opens them. A plugin that
+  keeps its presets to its own window can't list them.
+- **DWP creator:** `+` > `DWP creator` makes a `.dwp` instrument of your own samples: the notes in the file names (`Pad_C4.wav`)
+  set the keys, and files without a note take a key each.
 - **Windows plugins on the phone (experimental):** on a 64-bit Android phone, Main menu > SETTINGS > `Windows plugin
   support` > `Download` fetches Wine and Box64 once, and `Plugin folders` > `Add folder` picks the folders of your
   64-bit `.vst3`, `.dll` (VST2) and `.clap` files. They are then listed under `Add module`, on songs, in FLPs and with
@@ -64,7 +83,7 @@ Windows version, and since 0.6.13, as an experiment, on 64-bit Android phones.
   will not start, and ones with a copy protection seldom do. See [tools/wine](tools/wine/README.md).
 - **FLP import with FL's own plugins:** the SoundFont Player opens as the SoundFont Player, Slicex and Fruity Slicer keep
   their loop and slices, DirectWave, FPC and Sytrus play their own sounds, and over 30 mixer effects keep their settings.
-  One whose settings can't be read is added switched off, never as a distortion you did not ask for. On Windows, FL
+  On Windows, FL
   Studio's own samples are found where it is installed.
 - **FL Studio's samples play:** the Ogg-compressed WAVs that FL Studio and its `.dwp` programs use open everywhere.
 - **SoundFont folder and library folders:** SETTINGS picks a SoundFont folder and any number of library folders, on Windows

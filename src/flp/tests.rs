@@ -198,6 +198,7 @@ fn an_fl_12_project_maps_its_tempo_channels_patterns_playlist_and_effects() {
             path: "kick.wav".into(),
             root: 60,
             audio: false,
+            reverse: false,
             zone: None
         }]
     );
@@ -219,7 +220,7 @@ fn an_fl_12_project_maps_its_tempo_channels_patterns_playlist_and_effects() {
         [
             "Pad Strings: Sytrus replaced by Warm Blanket",
             "Kick: Fruity Reeverb 2 as WL Reverb at its default settings",
-            "Kick: Gross Beat dropped"
+            "Kick: Gross Beat as WL Beat Bender, its settings can't be read"
         ]
     );
 }
@@ -524,4 +525,146 @@ fn a_tempo_clip_keeps_its_min_and_max() {
         import_with((1.0, 4.0)),
         &[(0, 120.0), (128, 180.0), (384, 120.0)],
     );
+}
+
+/// An automation clip of two points a beat apart, 0.25 then 0.75, linked to `target`, and its playlist item.
+fn moved(channel: u16, target: u32) -> (Vec<Event>, Vec<u8>) {
+    let mut d = vec![0u8; 17];
+    d.extend(2u32.to_le_bytes());
+    for (delta, value) in [(0.0f64, 0.25f64), (1.0, 0.75)] {
+        d.extend(delta.to_le_bytes());
+        d.extend(value.to_le_bytes());
+        d.extend([0; 8]);
+    }
+    let mut link = vec![0u8; 20];
+    link[2..4].copy_from_slice(&channel.to_le_bytes());
+    link[8..12].copy_from_slice(&target.to_le_bytes());
+    let events = vec![
+        ev(id::CH_NEW, Value::U16(channel)),
+        ev(id::CH_TYPE, Value::U8(5)),
+        ev(id::AUTO_DATA, Value::var(d)),
+        ev(id::AUTO_LINK, Value::var(link)),
+    ];
+    let mut item = old_item(0, 0, 192, (-1.0, -1.0));
+    item[6..8].copy_from_slice(&channel.to_le_bytes());
+    (events, item)
+}
+
+/// The main pitch and its clip; a slot's mix and its plugin's param; an insert's fader; a reversed sample.
+#[test]
+fn pitch_slots_and_reverse_come_along() {
+    let mut events = vec![
+        ev(id::VERSION, Value::var(b"20.8.4.2576\0".to_vec())),
+        ev(id::TEMPO, Value::U32(140_000)),
+        ev(id::MAIN_PITCH, Value::U16((-300i16) as u16)),
+        ev(id::CH_NEW, Value::U16(0)),
+        ev(id::CH_TYPE, Value::U8(0)),
+        ev(id::CH_TARGET, Value::U16(1)),
+        ev(id::DISPLAY_NAME, utf16("Crash")),
+        ev(id::SAMPLE_PATH, utf16("C:\\x\\crash.wav")),
+        ev(id::CH_FX_FLAGS, Value::U16(2)),
+    ];
+    let slot = 0x2000 + 64;
+    let targets = [
+        0x4000_0002,
+        (slot + 3) << 16 | 0x1F01,
+        (slot + 3) << 16 | 0x8001,
+        (slot + 4) << 16 | 0x8000,
+        slot << 16 | 0x1FC0,
+    ];
+    let mut items = Vec::new();
+    for (k, target) in targets.into_iter().enumerate() {
+        let (more, item) = moved(k as u16 + 1, target);
+        events.extend(more);
+        items.extend(item);
+    }
+    events.push(ev(id::PLAYLIST, Value::var(items)));
+    let window = |insert: i32, slot: u16| {
+        let mut r = vec![0u8; 52];
+        r[..4].copy_from_slice(&insert.to_le_bytes());
+        r[4..6].copy_from_slice(&slot.to_le_bytes());
+        r[16..20].copy_from_slice(&0x100u32.to_le_bytes());
+        ev(id::PLUGIN_REC, Value::var(r))
+    };
+    let ints = |v: &[i32]| v.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<_>>();
+    events.push(ev(id::MX_FLAGS, Value::var(vec![0; 12])));
+    for (at, name, state) in [
+        (3, "Fruity Balance", ints(&[0, 256])),
+        (4, "Gross Beat", Vec::new()),
+    ] {
+        events.extend([
+            ev(id::PLUGIN_NAME, utf16(name)),
+            window(1, at),
+            ev(id::PLUGIN_STATE, Value::var(state)),
+            ev(id::MX_SLOT, Value::U16(at)),
+        ]);
+    }
+    let got = import(&flp(96, events), factory()).unwrap();
+    assert!(got.samples[0].reverse, "{:?}", got.samples);
+    let song = got.song;
+    let pitch = crate::song::master_semitones(song.channels[0].params.0[4]);
+    assert!((pitch + 3.0).abs() < 1e-4, "{pitch}");
+    let rack = &song.channels[1].rack.modules;
+    let named = |name: &str| {
+        let found = rack
+            .iter()
+            .find(|m| m.file.plugin.as_ref().is_some_and(|p| p.name == name));
+        found.unwrap_or_else(|| panic!("no {name}")).instance_id
+    };
+    let first = |channel: usize, instance_id: i32, param: i32| {
+        let target = crate::song::AutomationTarget { instance_id, param };
+        let lane = (song.channels[channel].lanes.iter()).find(|l| l.target == Some(target));
+        let lane = lane.unwrap_or_else(|| panic!("no lane of {target:?}"));
+        let key = crate::song::points::PointKey::Automation;
+        let points = crate::song::points::points(&lane.clips[0], key);
+        [0, 1].map(|k| f32::from(points[k].value) / 65535.0)
+    };
+    let near = |got: [f32; 2], want: [f32; 2]| {
+        assert!(
+            (got[0] - want[0]).abs() < 1e-3 && (got[1] - want[1]).abs() < 1e-3,
+            "{got:?}"
+        );
+    };
+    near(first(0, 0, 4), [0.25, 0.75]);
+    let (balance, bender) = (named("Balance"), named("WL Beat Bender"));
+    near(
+        first(1, balance, crate::song::AutomationTarget::MIX),
+        [0.25, 0.75],
+    );
+    near(first(1, balance, 2), [0.25, 0.75]);
+    // Slot 9.75 of 36 is slot 45.75 of ours.
+    near(
+        first(1, bender, 1),
+        [(36.0 + 8.75) / 71.0, (36.0 + 26.25) / 71.0],
+    );
+    let level =
+        |v: f64| super::import::level_of(10_000.0 * 10f64.powf(57.8 * (v / 0.8).log10() / 20.0));
+    near(first(1, 0, 0), [level(0.25), level(0.75)]);
+}
+
+/// The song's pitch and a reversed clip go out and come back.
+#[test]
+fn pitch_and_reverse_go_out_too() {
+    let mut song = crate::song::Song::default();
+    song.channels[0].params.0[4] = crate::song::master_pitch_value(-7.0);
+    song.add_channel(ChannelKind::AudioClip);
+    let c = song.channels.len() - 1;
+    let slot = crate::song::SamplerSlot {
+        file: crate::song::SlotFileState {
+            reverse: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let lane = &mut song.channels[c].lanes[0];
+    lane.add_clip(0, 4.0).file.sample = Some(Box::new(slot));
+    let cache = crate::sample_cache::SampleCache::default();
+    let out = export::export(&song, &cache, &[]).flp;
+    let flags = ev(id::CH_FX_FLAGS, Value::U16(2));
+    let mut bytes = Vec::new();
+    flags.encode_into(&mut bytes);
+    assert!(out.windows(bytes.len()).any(|w| w == bytes));
+    let back = import(&out, factory()).unwrap().song;
+    let pitch = crate::song::master_semitones(back.channels[0].params.0[4]);
+    assert!((pitch + 7.0).abs() < 1e-3, "{pitch}");
 }

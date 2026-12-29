@@ -27,7 +27,7 @@ mod step_tests;
 #[cfg(test)]
 mod tests;
 
-pub use channel::{CHANNEL_PARAMS, COMMON_PARAMS, DRUM_SLOT_PARAMS};
+pub use channel::{CHANNEL_PARAMS, COMMON_PARAMS, DRUM_SLOT_PARAMS, MASTER_PITCH};
 /// The De-esser and Denoise, Honeydew's own effects (`honeydew_audio::de_esser`, `honeydew_audio::denoise`).
 pub use de_esser::MODULE as DE_ESSER;
 pub use denoise::MODULE as DENOISE;

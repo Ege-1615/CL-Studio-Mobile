@@ -76,6 +76,26 @@ pub struct Region {
     pub flag: Option<Flag>,
 }
 
+/// Regions for files whose names say no keys: one alone on every key at its own pitch on C4, several on a key each, up
+/// from C3 (the last ones on the keys left), so that an instrument can be made of any samples.
+pub fn laid_out(names: &[String]) -> Vec<Region> {
+    let alone = names.len() == 1;
+    (names.iter().enumerate())
+        .map(|(i, file)| {
+            let key = (48 + i).min(127) as u8;
+            Region {
+                file: file.clone(),
+                root: if alone { 60 } else { key },
+                keys: if alone { [0, 127] } else { [key, key] },
+                vels: [0, 127],
+                seq: None,
+                group: String::new(),
+                flag: (48 + i > 127).then_some(Flag::Unparsed(0)),
+            }
+        })
+        .collect()
+}
+
 /// The file name `name` without its extension.
 fn stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
@@ -568,5 +588,15 @@ mod tests {
             (free("Piano", taken), free("Keys", taken)),
             ("Piano (3)".into(), "Keys".into())
         );
+    }
+
+    #[test]
+    fn files_without_notes_take_a_key_each() {
+        let names: Vec<String> = ["Kick.wav", "Snare.wav"].map(String::from).to_vec();
+        let two = laid_out(&names);
+        assert_eq!([two[0].keys, two[1].keys], [[48, 48], [49, 49]]);
+        assert_eq!(two[1].root, 49);
+        let one = laid_out(&names[..1]);
+        assert_eq!((one[0].root, one[0].keys), (60, [0, 127]));
     }
 }

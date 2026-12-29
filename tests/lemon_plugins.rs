@@ -188,13 +188,7 @@ fn the_built_in_plugins_keep_their_settings_in_the_song_file() {
     song.add_channel(ChannelKind::Instrument);
     let (a, b) = (song.channels[1].id, song.channels[2].id);
     plugins::add(&mut song.channels[1].rack, a, &uid("Trio"), 0).unwrap();
-    plugins::add(
-        &mut song.channels[1].rack,
-        a,
-        &uid("Parametric EQ"),
-        1,
-    )
-    .unwrap();
+    plugins::add(&mut song.channels[1].rack, a, &uid("Parametric EQ"), 1).unwrap();
     plugins::add(&mut song.channels[2].rack, b, &uid("Sampler"), 0).unwrap();
     assert_eq!(song.channels[1].rack.modules[1].type_id, PLUGIN_EFFECT);
     // Each one's first param to the far end of its range (a stepped one too): a knob move in the song reaches the
@@ -525,7 +519,12 @@ fn a_song_saved_by_0_5_5_opens_with_its_plugins_settings() {
             )
         })
         .collect();
-    assert_eq!(saved.len(), builtin::all().len());
+    assert_eq!(
+        saved.len(),
+        (builtin::all().iter())
+            .filter(|b| !b.uid.contains("wlstudio"))
+            .count()
+    );
     plugins::song_replaced();
     for m in plugin_modules(&mut song) {
         m.params.truncate(1);

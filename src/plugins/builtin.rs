@@ -24,8 +24,8 @@ use crate::song::plugin::PluginRef;
 /// The built-in plugins' CLAP entry tables, in listing order: one Lemon Studio plugin crate each, its
 /// `LINKED_CLAP_ENTRY` (`os_plugkit::linked_clap_entry!`).
 macro_rules! lemon_plugins {
-    ($($krate:ident),+ $(,)?) => {
-        [$(&$krate::LINKED_CLAP_ENTRY as *const _ as *const c_void),+]
+    ($($($part:ident)::+),+ $(,)?) => {
+        [$(&$($part)::+::LINKED_CLAP_ENTRY as *const _ as *const c_void),+]
     };
 }
 
@@ -53,6 +53,26 @@ const ENTRIES: &[*const c_void] = &lemon_plugins![
     lemon_vocoder,
     press,
     pulp_filter,
+    wl_stock::pattern::beat_bender,
+    wl_stock::fx::red_drive,
+    wl_stock::fx::shaper,
+    wl_stock::fx::auto_pan,
+    wl_stock::fx::deep_flanger,
+    wl_stock::fx::crusher,
+    wl_stock::fx::multi_filter,
+    wl_stock::fx::frequency_shifter,
+    wl_stock::fx::pitch_shifter,
+    wl_stock::fx::band_splitter,
+    wl_stock::fx::bass_lifter,
+    wl_stock::fx::band_delay,
+    wl_stock::fx::xy_effects,
+    wl_stock::fx::amp_rack,
+    wl_stock::fx::utility,
+    wl_stock::synth::analog,
+    wl_stock::synth::fm,
+    wl_stock::synth::string,
+    wl_stock::synth::additive,
+    wl_stock::synth::drum_synth,
 ];
 
 /// Each one's VST3 copy's class id, by CLAP id: upstream's `Vst3Plugin::VST3_CLASS_ID` (`plugins/*/src/lib.rs`), which
@@ -371,7 +391,14 @@ mod tests {
         let want: Vec<_> = (want.iter())
             .map(|(n, u, c)| (*n, u.as_str(), c.clone()))
             .collect();
-        assert_eq!(added, want);
+        assert_eq!(added[..want.len()], want);
+        // WL Studio's own.
+        for (name, uid, class) in &added[want.len()..] {
+            assert!(
+                name.starts_with("WL ") && uid.starts_with("clap:org.wlstudio.") && class.is_none()
+            );
+        }
+        assert_eq!(added.len(), want.len() + 20);
         for &(name, _, _, size) in &got[9..] {
             assert!(
                 size != super::FALLBACK_SIZE && size.0 > 0 && size.1 > 0,

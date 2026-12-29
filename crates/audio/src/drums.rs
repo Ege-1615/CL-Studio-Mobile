@@ -240,6 +240,8 @@ pub struct PadSampler {
     voices: Vec<Voice>,
     /// The channel Pitch Bend ratio 2^w.
     bend: f64,
+    /// The song's master pitch, as a ratio.
+    tuning: f64,
     sample_rate: f32,
     /// Some pad's Solo is on: kept at each Solo write, so `process` does not rescan every pad for every pad.
     soloed: bool,
@@ -253,6 +255,7 @@ impl PadSampler {
             soloed: pads.iter().any(|p| p.params[SOLO] > 0.5),
             pads,
             bend: 1.0,
+            tuning: 1.0,
             sample_rate,
         }
     }
@@ -300,6 +303,11 @@ impl PadSampler {
         if let Some(p) = self.pads.get_mut(pad) {
             p.overlap = on;
         }
+    }
+
+    /// The song's master pitch: the pads sound `semitones` off their own.
+    pub fn set_tuning(&mut self, semitones: f32) {
+        self.tuning = f64::from(semitones / 12.0).exp2();
     }
 
     /// The channel's Pitch Bend v: drums apply 2^w, w = 4v − 2.
@@ -461,7 +469,11 @@ impl PadSampler {
         let pan = 2.0 * params[PAN] - 1.0;
         let out = [level * (1.0 - pan.max(0.0)), level * (1.0 + pan.min(0.0))];
         // Speed: exp2f(s/12), s = trunc(fma_f32(v, 48, −24)) whole semitones.
-        let step = speed_ratio(params[SPEED]) * self.bend * rate * f64::from(sample.sample_rate())
+        let step = speed_ratio(params[SPEED])
+            * self.bend
+            * self.tuning
+            * rate
+            * f64::from(sample.sample_rate())
             / f64::from(self.sample_rate);
         let (decay, sustain, release) = (
             coefficient(params[EG_D], 50.0),

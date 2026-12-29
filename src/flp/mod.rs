@@ -45,6 +45,10 @@ pub(crate) mod id {
     /// Before FL 3.4: the tempo in whole BPM; 93 adds thousandths.
     pub const TEMPO_COARSE: u8 = 66;
     /// Before the Levels blob: the channel's volume and pan words.
+    /// A sample's precomputed effects: bit 1 is Reverse.
+    pub const CH_FX_FLAGS: u8 = 70;
+    /// The project's main pitch, in cents (a signed word).
+    pub const MAIN_PITCH: u8 = 80;
     pub const CH_VOL_WORD: u8 = 72;
     pub const CH_PAN_WORD: u8 = 73;
     pub const TEMPO_FINE: u8 = 93;

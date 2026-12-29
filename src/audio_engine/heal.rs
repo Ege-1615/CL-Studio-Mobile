@@ -81,7 +81,8 @@ impl SongAudioEngine {
         // Too much for one engine altogether: the channels in order, as many as play together.
         let mut fits = empty.clone();
         for index in 0..healed.channels.len() {
-            let before = std::mem::replace(&mut fits.channels[index], healed.channels[index].clone());
+            let before =
+                std::mem::replace(&mut fits.channels[index], healed.channels[index].clone());
             if build(&fits).is_err() {
                 lines.push(format!("{}: the whole channel", before.name));
                 fits.channels[index] = before;
@@ -146,7 +147,13 @@ fn clean(song: &mut Song) -> Vec<String> {
         song.tempo_bpm = 120.0;
         lines.push("The tempo (120 BPM instead)".into());
     }
-    let unit = |v: &mut f32| *v = if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.0 };
+    let unit = |v: &mut f32| {
+        *v = if v.is_finite() {
+            v.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
     for channel in &mut song.channels {
         channel.params.0.iter_mut().for_each(unit);
         for module in &mut channel.rack.modules {
@@ -160,11 +167,7 @@ fn clean(song: &mut Song) -> Vec<String> {
         for lane in &mut channel.lanes {
             let before = lane.clips.len();
             lane.clips.retain(|clip| {
-                let numbers = [
-                    clip.visible_ticks(),
-                    clip.loop_len_beats,
-                    clip.offset_beats,
-                ];
+                let numbers = [clip.visible_ticks(), clip.loop_len_beats, clip.offset_beats];
                 clip.loop_ticks().is_some()
                     && numbers.iter().all(|n| n.is_finite())
                     && clip.visible_ticks() > 0.0
@@ -177,8 +180,7 @@ fn clean(song: &mut Song) -> Vec<String> {
                     }
                 }
                 if lane.kind == LaneKind::Notes {
-                    (clip.events)
-                        .retain(|e| !matches!(e, Event::Note { key, .. } if *key > 127));
+                    (clip.events).retain(|e| !matches!(e, Event::Note { key, .. } if *key > 127));
                 }
             }
         }

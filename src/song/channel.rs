@@ -275,6 +275,9 @@ impl Channel {
         if target == super::TEMPO_TARGET && self.kind == ChannelKind::Master {
             return Some("Tempo".to_owned());
         }
+        if target == AutomationTarget::PITCH_BEND && self.kind == ChannelKind::Master {
+            return Some(params::MASTER_PITCH.name.to_owned());
+        }
         if target.instance_id == 0 {
             let index = usize::try_from(target.param).ok()?;
             return ChannelParams::name(index);

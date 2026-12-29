@@ -47,7 +47,13 @@ impl Drop for CallbackWait {
 pub(crate) fn begin_callback(frames: usize, sample_rate: f32) -> CallbackWait {
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let deadline = Instant::now().checked_add(wait_limit(frames, sample_rate));
+        let limit = wait_limit(frames, sample_rate);
+        let deadline = Instant::now().checked_add(limit);
+        // A Windows plugin's sound is asked for ahead: it is waited for longer only where there is a queue to spare.
+        #[cfg(bridged)]
+        wl_bridge::client::set_patience(
+            limit.clamp(Duration::from_millis(6), Duration::from_millis(60)),
+        );
         let previous = LOCK_DEADLINE.replace(deadline);
         CallbackWait { previous }
     }
@@ -302,6 +308,11 @@ pub(crate) struct PluginInstrument {
     ringing: [bool; 128],
     /// The slide's pitch offset in semitones the engine last set ([`Instrument::set_slide`]), until a block sends it.
     slide: Option<f32>,
+    /// The song's master pitch, and the last slide's offset: together what the plugin's voices are tuned to.
+    tuning: f32,
+    slid: f32,
+    /// The frames its sound lies behind.
+    latency: usize,
     /// How the plugin takes a slide.
     glide: Glide,
     rest: Rest,
@@ -438,9 +449,13 @@ impl PluginInstrument {
         max_block: usize,
         pedal: bool,
     ) -> Self {
-        let glide = plugin.lock().map_or(Glide::PerNote, |p| p.glide());
+        let (glide, latency) =
+            (plugin.lock()).map_or((Glide::PerNote, 0), |p| (p.glide(), p.latency() as usize));
         Self {
             glide,
+            tuning: 0.0,
+            slid: 0.0,
+            latency,
             rest: Rest::default(),
             played: false,
             plugin,
@@ -535,13 +550,22 @@ impl Instrument for PluginInstrument {
             bend.tell(&mut *plugin, range);
         }
         self.params.flush(|i, v| plugin.param(0, i, v));
+        let mut started = false;
         for event in &self.queue[..self.queued] {
             match *event {
                 Pending::On(key, velocity) => {
                     if bends {
                         bend.note_on(&mut *plugin, key, velocity);
                     }
+                    self.slid = 0.0;
                     plugin.note_on(0, key, velocity);
+                    // Out of tune with the song until the pitch below is sent.
+                    if self.tuning != 0.0 {
+                        match bends {
+                            true => started = true,
+                            false => plugin.tune(0, key, self.tuning),
+                        }
+                    }
                 }
                 // On the key it slid to.
                 Pending::Off(key) => {
@@ -553,7 +577,12 @@ impl Instrument for PluginInstrument {
         }
         self.queued = 0;
         // Slides as the built-in synths take them: each voice sounding is tuned to the offset, a new one starts at 0.
+        if started && self.slide.is_none() {
+            self.slide = Some(self.slid);
+        }
         if let Some(pitch) = self.slide.take() {
+            self.slid = pitch;
+            let pitch = pitch + self.tuning;
             if bends {
                 let span = Bend::span(self.glide, range);
                 bend.slide(&mut *plugin, &self.held, pitch, span);
@@ -607,6 +636,17 @@ impl Instrument for PluginInstrument {
         self.push(Pending::Midi(message));
     }
 
+    fn set_tuning(&mut self, semitones: f32) {
+        if semitones != self.tuning {
+            self.tuning = semitones;
+            self.slide.get_or_insert(self.slid);
+        }
+    }
+
+    fn latency(&self) -> usize {
+        self.latency
+    }
+
     /// CC #64 reaches it as any CC (the engine sends it only to an instrument that takes the pedal).
     fn takes_pedal(&self) -> bool {
         self.pedal
@@ -632,6 +672,7 @@ pub(crate) struct PluginEffect {
     /// A controller plugin's output 0 as its last block left it ([`ExternalEffect::control`]).
     control: Option<f32>,
     rest: Rest,
+    latency: usize,
 }
 
 impl PluginEffect {
@@ -641,7 +682,9 @@ impl PluginEffect {
         rate: u32,
         numerator: u16,
     ) -> Self {
+        let latency = plugin.lock().map_or(0, |p| p.latency() as usize);
         Self {
+            latency,
             plugin,
             params,
             rate,
@@ -705,6 +748,10 @@ impl ExternalEffect for PluginEffect {
 
     fn reset(&mut self) {
         self.reset = true;
+    }
+
+    fn latency(&self) -> usize {
+        self.latency
     }
 
     fn control(&self) -> Option<f32> {

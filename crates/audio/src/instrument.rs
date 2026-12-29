@@ -46,6 +46,13 @@ pub trait Instrument: Send {
     /// and `velocity`, added to its key, note pan and velocity, without smoothing; a newly launched voice starts at 0.
     /// The default ignores slides, as the Transistor Bass does.
     fn set_slide(&mut self, _pitch: f32, _pan: f32, _velocity: f32) {}
+    /// The song's master pitch (WL Studio): every voice sounds `semitones` off its own pitch, on top of bends and slides.
+    /// The engine sets it before a block where it moved. The default ignores it.
+    fn set_tuning(&mut self, _semitones: f32) {}
+    /// How many frames its sound lies behind its notes (a plugin's own word): the channels beside it wait for it.
+    fn latency(&self) -> usize {
+        0
+    }
     /// Whether the voices freeze while Enable is off (not rendered, not advanced) and resume when it is back on:
     /// Slicer, 3x Osc and SoundFont Player. The default, false, resets the instrument at once on the On→Off edge:
     /// MiniSynth, GMSynth, DW Sampler, Transistor Bass and SuperSaw.
@@ -104,6 +111,10 @@ impl Instrument for MiniSynth {
 
     fn set_slide(&mut self, pitch: f32, pan: f32, velocity: f32) {
         MiniSynth::slide(self, pitch, pan, velocity);
+    }
+
+    fn set_tuning(&mut self, semitones: f32) {
+        self.tuning = semitones;
     }
 }
 

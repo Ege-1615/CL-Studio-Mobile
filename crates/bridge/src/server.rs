@@ -53,7 +53,8 @@ fn main_thread(todo: &Receiver<Job>, end: &Receiver<io::Result<()>>) {
     let mut main = Main::default();
     let mut idled = Instant::now();
     loop {
-        match todo.recv_timeout(Duration::from_millis(5)) {
+        // A job comes at once; the plugins' windows and timers can wait a little, and a phone's processor rests.
+        match todo.recv_timeout(Duration::from_millis(10)) {
             Ok(job) => job(&mut main),
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
@@ -207,6 +208,7 @@ fn serve_instance(mut stream: TcpStream, jobs: &Sender<Job>) -> io::Result<()> {
         }
     };
     fast_floats();
+    first();
     let ended = play(&mut stream, &mut frame, &plugin, jobs);
     // The last of it goes where it came from.
     let _ = on_main(jobs, move |_| drop(plugin));
@@ -339,6 +341,30 @@ fn play(
                     }),
                 )?;
             }
+            wire::PRESETS => {
+                let list = |p: &mut dyn Plugin, out: &mut Out| {
+                    let names = p.presets();
+                    out.u32(names.len() as u32);
+                    names.iter().for_each(|n| out.str(n));
+                };
+                ask(kind, Box::new(list))?.send(stream)?;
+            }
+            wire::PRESET => {
+                let index = frame.u32() as usize;
+                let load = move |p: &mut dyn Plugin, out: &mut Out| {
+                    out.u8(u8::from(p.load_preset(index)));
+                    p.idle();
+                    values(p, out);
+                };
+                ask(kind, Box::new(load))?.send(stream)?;
+            }
+            wire::VALUES => {
+                let read = |p: &mut dyn Plugin, out: &mut Out| {
+                    out.u8(1);
+                    values(p, out);
+                };
+                ask(kind, Box::new(read))?.send(stream)?;
+            }
             wire::OFFLINE => {
                 let offline = frame.u8() != 0;
                 ask(kind, Box::new(move |p, _| p.set_offline(offline)))?;
@@ -444,6 +470,18 @@ fn fast_floats() {
         std::arch::asm!("stmxcsr [{}]", in(reg) &mut state, options(nostack));
         state |= 0x8040;
         std::arch::asm!("ldmxcsr [{}]", in(reg) &state, options(nostack));
+    }
+}
+
+/// This thread plays sound: it goes before the others.
+fn first() {
+    #[cfg(windows)]
+    // SAFETY: sets this thread's own scheduling only.
+    unsafe {
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL,
+        };
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     }
 }
 

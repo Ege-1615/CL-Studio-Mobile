@@ -234,13 +234,17 @@ impl ProjectFiles {
     /// repeat numbered, [`crate::token_map::unique`]), then `My Instruments/<name>.sfz` naming them. `name` is free with
     /// its folder, else `<name> (2)` and so on: nothing is overwritten. Returns the `.sfz`. The library lists it at once.
     // ponytail: copies on the UI thread, read whole; a worker with progress if large libraries stall the frame.
+    /// With `dwp`, a DirectWave program (`.dwp`) in place of the `.sfz`: it has no round robins, so of each the first
+    /// plays (WL Studio).
     pub fn save_instrument(
         &mut self,
         name: &str,
         regions: &[crate::token_map::Region],
         sources: &[PathBuf],
+        dwp: bool,
     ) -> io::Result<PathBuf> {
         use crate::token_map::{Flag, free, sfz, unique};
+        let ext = if dwp { DWP_EXT } else { SFZ_EXT };
         let dir = self
             .user_dir()
             .ok_or(io::ErrorKind::NotFound)?
@@ -248,24 +252,36 @@ impl ProjectFiles {
         let base = name.trim().replace(['/', '\\'], "-");
         let base = if base.is_empty() { "Instrument" } else { &base };
         let name = free(base, |n| {
-            self.taken(&dir.join(format!("{n}.{SFZ_EXT}"))) || self.taken(&dir.join(n))
+            self.taken(&dir.join(format!("{n}.{ext}"))) || self.taken(&dir.join(n))
         });
         let kept: Vec<(&crate::token_map::Region, &PathBuf)> = (regions.iter().zip(sources))
             .filter(|(r, _)| !matches!(r.flag, Some(Flag::Unparsed(_))))
+            .filter(|(r, _)| !dwp || r.seq.is_none_or(|(position, _)| position == 1))
             .collect();
         let files: Vec<String> = kept.iter().map(|(r, _)| r.file.clone()).collect();
         let mut written = Vec::with_capacity(kept.len());
+        let mut sizes = Vec::new();
         for ((region, source), file) in kept.into_iter().zip(unique(&files)) {
             let bytes = (self.read_user_file(source))
                 .map_err(|e| io::Error::other(format!("{}: {e}", source.display())))?;
+            if dwp {
+                let sample = honeydew_audio::sample::decode(&bytes)
+                    .map_err(|_| io::Error::other(format!("{}: no sound", source.display())))?;
+                let frames = u32::try_from(sample.frames()).unwrap_or(u32::MAX);
+                sizes.push((frames, sample.right.is_some()));
+            }
             self.write_user_file(&dir.join(&name).join(&file), bytes)?;
             written.push(crate::token_map::Region {
                 file,
                 ..region.clone()
             });
         }
-        let path = dir.join(format!("{name}.{SFZ_EXT}"));
-        self.write_user_file(&path, sfz(&name, &written).into_bytes())?;
+        let path = dir.join(format!("{name}.{ext}"));
+        let bytes = match dwp {
+            true => dwp_of(&written, &sizes),
+            false => sfz(&name, &written).into_bytes(),
+        };
+        self.write_user_file(&path, bytes)?;
         self.library_changes += 1;
         Ok(path)
     }
@@ -332,6 +348,26 @@ impl ProjectFiles {
         #[cfg(target_arch = "wasm32")]
         Err(io::ErrorKind::Unsupported.into())
     }
+}
+
+/// The regions, each file's frames and whether it is stereo, as a DirectWave program.
+fn dwp_of(regions: &[crate::token_map::Region], sizes: &[(u32, bool)]) -> Vec<u8> {
+    use honeydew_audio::dwp::Zone;
+    let zones: Vec<_> = (regions.iter().zip(sizes))
+        .map(|(r, &(frames, stereo))| {
+            let zone = Zone {
+                root: r.root,
+                key_low: r.keys[0],
+                key_high: r.keys[1],
+                vel_low: r.vels[0],
+                vel_high: r.vels[1],
+                floats: [0.0, 1.0, 1.0, 0.3],
+                ..Zone::default()
+            };
+            (zone, r.file.as_str(), frames, stereo)
+        })
+        .collect();
+    honeydew_audio::dwp::write(&zones)
 }
 
 /// The sample files the DW program `bytes`, named `path`, plays from beside it, each once; none for any other file.

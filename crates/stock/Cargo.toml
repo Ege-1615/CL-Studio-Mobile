@@ -1,0 +1,22 @@
+[package]
+name = "wl-stock"
+description = "WL Studio's own plugins, over the framework of Lemon Studio's small effects: the time and volume patterns, the effects and the synthesizers that stand in for those of an FL Studio project"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+doctest = false
+
+[dependencies]
+nih_plug = { path = "../../vendor/nih-plug" }
+lemon-small-fx = { path = "../../vendor/lemon-studio/lemon-small-fx", features = ["embed"] }
+os-dsp = { path = "../../vendor/lemon-studio/os-dsp" }
+os-plugkit = { path = "../../vendor/lemon-studio/os-plugkit" }
+os-ui = { path = "../../vendor/lemon-studio/os-ui" }
+os-theme = { path = "../../vendor/lemon-studio/os-theme" }
+
+# As the vendored plugins.
+[lints.rust]
+unknown_lints = "allow"

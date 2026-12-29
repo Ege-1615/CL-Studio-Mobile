@@ -1950,3 +1950,33 @@ fn edits_reach_recent_state_once_settled_or_when_the_app_leaves_and_a_start_rest
     assert_eq!(next.song_file(), Some(a.as_path()));
     assert_eq!(std::fs::read(&a).unwrap(), plain(1));
 }
+
+/// The builder's `Save DWP`: a DirectWave program and its samples beside it, which the DW Sampler reads back.
+#[test]
+fn an_instrument_is_saved_as_a_dwp_that_reads_back() {
+    let dir = std::env::temp_dir().join(format!("wl-dwp-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut sources = Vec::new();
+    for name in ["Pad_C3.wav", "Pad_C4.wav", "noise.wav"] {
+        let path = dir.join(name);
+        std::fs::write(&path, crate::sample_cache::tests::wav(&[0, 9000, 0, -9000])).unwrap();
+        sources.push(path);
+    }
+    let mut files = super::ProjectFiles::on_disk(&dir.join("user"));
+    let names: Vec<String> = ["Pad_C3.wav", "Pad_C4.wav"].map(String::from).to_vec();
+    let roles = crate::token_map::guess(&crate::token_map::tokens(&names[0], "_"));
+    let regions = crate::token_map::map(&names, "_", &roles);
+    let path = files
+        .save_instrument("My Pad", &regions, &sources[..2], true)
+        .unwrap();
+    assert!(path.ends_with("My Instruments/My Pad.dwp"));
+    let bytes = std::fs::read(&path).unwrap();
+    let zones = honeydew_audio::dwp::read(&bytes).unwrap();
+    let keys: Vec<_> = zones
+        .iter()
+        .map(|z| (z.zone.root, z.zone.key_low, z.zone.key_high))
+        .collect();
+    assert_eq!(keys, [(48, 0, 54), (60, 55, 127)]);
+    assert!(dir.join("user/My Instruments/My Pad/Pad_C4.wav").is_file());
+    std::fs::remove_dir_all(dir).unwrap();
+}

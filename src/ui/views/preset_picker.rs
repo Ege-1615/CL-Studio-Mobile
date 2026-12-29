@@ -1408,6 +1408,8 @@ fn top(target: PresetTarget, module_type: Option<u16>) -> &'static str {
         (PresetTarget::Instruments | PresetTarget::ModulesInstrument(_), _) | (_, Some(DW)) => "",
         (PresetTarget::Drumset, _) => DRUMSETS_FOLDER,
         (PresetTarget::ChordSet, _) => CHORD_SETS_FOLDER,
+        // A plugin's are in two of its folders: `My Presets` and `VSTS`.
+        (_, Some(t)) if is_plugin(t) => "",
         (_, Some(_)) => PRESETS_FOLDER,
         _ => RACKS_FOLDER,
     }
@@ -1431,8 +1433,15 @@ fn built_in_folder(target: PresetTarget, module_type: Option<u16>) -> Option<Pat
 /// known) and no factory bank. `None` for any other module.
 fn plugin_picker(files: &ProjectFiles, module: &ModuleInstance) -> Option<PresetPicker> {
     let dir = files.module_presets_dir(module);
-    is_plugin(module.type_id)
-        .then(|| PresetPicker::new(module.title(), dir, PRESET_EXT, false).of_type(module.type_id))
+    // WL Studio: the presets the plugin brings, in `VSTS/<plugin name>/Presets`.
+    let theirs = (module.file.plugin.as_deref())
+        .and_then(|p| files.plugin_presets_dir(&crate::plugins::folder_of(p)));
+    is_plugin(module.type_id).then(|| {
+        PresetPicker::new(module.title(), dir, PRESET_EXT, false)
+            .of_exts(preset_exts(module.type_id))
+            .of_type(module.type_id)
+            .with_factory(theirs.filter(|dir| dir.is_dir()))
+    })
 }
 
 /// A fresh picker for `target` (a module of type `module_type`, a drum kit or a rack), over the user's folder, our own
@@ -1548,7 +1557,7 @@ pub(crate) fn skipped_message(n: usize) -> Option<Overlay> {
 /// Loads `Default` (no `pick`) or the file `pick` (its path and bytes) into module `id` of `channel` ([`load_pick`]);
 /// an instrument's preset names its channel too, and a Slicer gets AUTO's clip ([`auto_clip`]). The preset's path is
 /// relative to the folder it is in: the content folder, or the user folder.
-fn load_module(
+pub(crate) fn load_module(
     app: &mut AppCtx,
     channel: usize,
     id: i32,
@@ -1579,6 +1588,14 @@ fn load_into(
         None => {
             module.load_default();
             String::new()
+        }
+        // WL Studio: one of the plugin's own, which it loads itself.
+        Some((path, bytes)) if crate::project_files::plugin_presets::read(bytes).is_some() => {
+            let own = crate::project_files::plugin_presets::read(bytes);
+            let (uid, index) = own.expect("checked");
+            crate::plugins::load_preset(channel_id, module, &uid, index)?;
+            files.name_module(module, path);
+            module.file.preset_name.clone()
         }
         Some((path, bytes)) => {
             load_pick(module, path, bytes, files.shorthand(path))?;

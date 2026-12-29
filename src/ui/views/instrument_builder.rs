@@ -2,13 +2,15 @@
 //! browser panel that maps audio files into an instrument by their names ([`crate::token_map`]).
 //!
 //! - Down the left edge: `Files` and `Folder` pick the audio files (several files, or a folder scanned through its
-//!   folders, by the desktop's dialogs); `Split` picks the separator (`_ - . @ +` or a custom one); `Save` asks for the
-//!   name, then saves and loads the instrument.
+//!   folders, by the desktop's dialogs; on a phone the list shows the user's folders, WL Studio); `Split` picks the
+//!   separator (`_ - . @ +` or a custom one); `Save DWP` and `Save SFZ` ask for the name, then save and load the
+//!   instrument as a DirectWave program or an SFZ.
+//! - Files whose names say no keys take a key each ([`crate::token_map::laid_out`]).
 //! - The list: the first file's tokens, each with its role (a tap picks another from the roles menu), then each file
 //!   with the keys and velocities it maps to, the flagged ones first: a file whose token does not parse is dimmed and
 //!   left out; one that overlaps another says which.
 //! - New files guess the separator and the roles again ([`crate::token_map::guess`]).
-//! - `Save` writes `My Instruments/<name>.sfz` and the samples into `My Instruments/<name>/`
+//! - `Save` writes `My Instruments/<name>.dwp` (or `.sfz`) and the samples into `My Instruments/<name>/`
 //!   ([`ProjectFiles::save_instrument`]), then loads it as the module's program, as its picker's pick does, and
 //!   closes. A failure shows its message instead.
 //!
@@ -20,8 +22,8 @@ use eframe::egui;
 
 use super::{AppCtx, Nav, Overlay};
 use crate::panels::cstm::pick_dw_program;
-use crate::project_files::SAVE_FILE_FAILED;
-use crate::token_map::{Flag, Region, Role, SEPARATORS, guess, map, separator, tokens};
+use crate::project_files::{INSTRUMENTS_FOLDER, SAVE_FILE_FAILED};
+use crate::token_map::{Flag, Region, Role, SEPARATORS, guess, laid_out, map, separator, tokens};
 use crate::ui::keyboard::key_name;
 use crate::ui::modules_browser::{Chrome, PanelClick, PanelRow, RowKind, SideButton, SidePanel};
 use crate::ui::popup::PopupItem;
@@ -36,6 +38,7 @@ const FILES: usize = 0;
 const FOLDER: usize = 1;
 const SPLIT: usize = 2;
 const SAVE: usize = 3;
+const SAVE_SFZ: usize = 4;
 /// The open builder, afresh on each opening.
 #[derive(Default)]
 pub struct State {
@@ -51,6 +54,18 @@ pub struct State {
     popup: Option<Popup>,
     /// What the name field asks for.
     asking: Option<Ask>,
+    /// The save asked for is a `.dwp`.
+    dwp: bool,
+    /// A phone's list of folders and audio files, while it is shown.
+    browse: Option<Browse>,
+}
+
+/// A phone's picking: the folder open (`None`: the roots), what is in it, and the files picked.
+#[derive(Default)]
+struct Browse {
+    folder: Option<PathBuf>,
+    rows: Vec<(PathBuf, bool)>,
+    picked: Vec<PathBuf>,
 }
 
 #[derive(Clone, Copy)]
@@ -71,6 +86,10 @@ enum Ask {
 enum Row {
     Token(usize),
     File,
+    /// A phone's list: up a folder, take what is picked (or the whole folder), and an entry.
+    Up,
+    Take,
+    Entry(usize),
 }
 
 /// A separator menu pick: one of [`SEPARATORS`], or a custom one.
@@ -80,8 +99,10 @@ enum Split {
     Custom,
 }
 
-/// The files can be picked here: the desktop's dialogs.
-const PICKS: bool = cfg!(not(any(target_arch = "wasm32", mobile)));
+/// The files can be picked here.
+const PICKS: bool = cfg!(not(target_arch = "wasm32"));
+/// By our own list: a phone has no dialog that gives files where they are.
+const LISTS: bool = cfg!(any(mobile, bridged));
 
 /// Draws the builder for the DW Sampler `module` on `channel`, over `files` (the overlay's, which `Files` and `Folder`
 /// replace).
@@ -124,7 +145,10 @@ pub fn show(
     let first: Vec<&str> = names
         .first()
         .map_or_else(Vec::new, |n| tokens(n, &state.separator));
-    let regions = map(&names, &state.separator, &state.roles);
+    let mut regions = map(&names, &state.separator, &state.roles);
+    if regions.iter().all(unparsed) || !state.roles.iter().any(|r| *r != Role::Ignore) {
+        regions = laid_out(&names);
+    }
     let id = egui::Id::new(TAG);
     let cx = &app.cx;
 
@@ -166,7 +190,8 @@ pub fn show(
         SideButton::Plain("Files", PICKS),
         SideButton::Plain("Folder", PICKS),
         SideButton::Plain("Split", !first.is_empty()),
-        SideButton::Plain("Save", saving),
+        SideButton::Plain("Save DWP", saving),
+        SideButton::Plain("Save SFZ", saving),
     ];
     let chrome = Chrome {
         id,
@@ -196,7 +221,51 @@ pub fn show(
             )
         })
         .collect();
+    let listed: Option<Vec<(String, Option<String>)>> = state.browse.as_ref().map(|b| {
+        let name = |p: &PathBuf| {
+            let name = p.file_name().unwrap_or(p.as_os_str());
+            name.to_string_lossy().into_owned()
+        };
+        (b.rows.iter())
+            .map(|(p, folder)| (name(p), folder.then(String::new)))
+            .collect()
+    });
+    let take = state
+        .browse
+        .as_ref()
+        .map_or_else(String::new, |b| match b.picked.len() {
+            0 => "Use every sound in this folder".to_owned(),
+            n => format!("Use the {n} picked"),
+        });
+    let browse = state.browse.as_ref();
     let click = state.panel.show(&ctx, cx, &chrome, |_| {
+        if let (Some(browse), Some(listed)) = (browse, &listed) {
+            let plain = |name, row| PanelRow {
+                name,
+                folder: false,
+                sub: None,
+                kind: RowKind::Enabled(row),
+                picked: false,
+                mark: None,
+            };
+            let mut rows = Vec::new();
+            if browse.folder.is_some() {
+                rows.push(plain("..", Row::Up));
+                if browse.rows.iter().any(|r| !r.1) {
+                    rows.push(plain(take.as_str(), Row::Take));
+                }
+            } else {
+                rows.push(section("Pick a folder of audio files"));
+            }
+            rows.extend(listed.iter().zip(&browse.rows).enumerate().map(
+                |(i, ((name, _), (path, folder)))| PanelRow {
+                    folder: *folder,
+                    picked: browse.picked.contains(path),
+                    ..plain(name.as_str(), Row::Entry(i))
+                },
+            ));
+            return rows;
+        }
         if files.is_empty() {
             let hint = "Pick audio files, or a folder";
             return vec![section(hint)];
@@ -234,6 +303,52 @@ pub fn show(
         .unwrap_or(ctx.content_rect().center());
     match click? {
         PanelClick::Close => return Some(Nav::Close),
+        PanelClick::Button(FILES | FOLDER) if LISTS => {
+            state.browse = match state.browse.take() {
+                Some(_) => None,
+                None => Some(open(app, None)),
+            };
+        }
+        PanelClick::Row(Row::Up) => {
+            let folder = state.browse.take().and_then(|b| b.folder);
+            let roots = roots(app);
+            let up = folder
+                .filter(|f| !roots.contains(f))
+                .and_then(|f| Some(f.parent()?.to_owned()));
+            state.browse = Some(open(app, up));
+        }
+        PanelClick::Row(Row::Entry(i)) => {
+            let Some(browse) = &mut state.browse else {
+                return None;
+            };
+            let Some((path, folder)) = browse.rows.get(i).cloned() else {
+                return None;
+            };
+            if folder {
+                state.browse = Some(open(app, Some(path)));
+            } else if let Some(at) = browse.picked.iter().position(|p| *p == path) {
+                browse.picked.remove(at);
+            } else {
+                browse.picked.push(path);
+            }
+        }
+        PanelClick::Row(Row::Take) => {
+            let browse = state.browse.take()?;
+            let mut picked = browse.picked;
+            if picked.is_empty() {
+                picked = (browse.rows.into_iter())
+                    .filter(|r| !r.1)
+                    .map(|r| r.0)
+                    .collect();
+                let name = browse.folder.as_ref().and_then(|f| f.file_name());
+                state.folder = name.map(|n| n.to_string_lossy().into_owned());
+            } else {
+                state.folder = None;
+            }
+            if !picked.is_empty() {
+                *files = picked;
+            }
+        }
         PanelClick::Button(FILES) => {
             if let Some(picked) = pick_files() {
                 state.folder = None;
@@ -247,7 +362,8 @@ pub fn show(
             }
         }
         PanelClick::Button(SPLIT) => state.popup = Some(Popup::Separator(pointer)),
-        PanelClick::Button(SAVE) => {
+        PanelClick::Button(save @ (SAVE | SAVE_SFZ)) => {
+            state.dwp = save == SAVE;
             let name = (state.folder.clone())
                 .or_else(|| first.first().map(|t| t.to_string()))
                 .unwrap_or_default();
@@ -262,7 +378,13 @@ pub fn show(
                     state.set_separator(&text, &first_of(&names))
                 }
                 Some(Ask::Name) if !text.trim().is_empty() => {
-                    return Some(save(app, (channel, module), &text, &regions, files));
+                    return Some(save(
+                        app,
+                        (channel, module),
+                        &text,
+                        (&regions, state.dwp),
+                        files,
+                    ));
                 }
                 _ => {}
             }
@@ -270,6 +392,58 @@ pub fn show(
         _ => {}
     }
     None
+}
+
+/// The folders a phone's list starts with: the user's samples, recordings and unpacked projects, and the folders added
+/// under SETTINGS.
+fn roots(app: &AppCtx) -> Vec<PathBuf> {
+    use crate::project_files::{RECORDINGS_FOLDER, SAMPLES_FOLDER, UNZIPPED_FOLDER};
+    let user = app.files.user_dir();
+    let own = [
+        SAMPLES_FOLDER,
+        RECORDINGS_FOLDER,
+        INSTRUMENTS_FOLDER,
+        UNZIPPED_FOLDER,
+    ];
+    let own = own.iter().filter_map(|f| Some(user?.join(f)));
+    let added = app.settings.all_library_folders();
+    let all = own.chain(added.into_iter().map(PathBuf::from));
+    all.filter(|f| f.is_dir()).collect()
+}
+
+/// The list of `folder`: its folders, then its audio files, each by name; the roots for `None`.
+fn open(app: &AppCtx, folder: Option<PathBuf>) -> Browse {
+    let Some(folder) = folder else {
+        return Browse {
+            rows: roots(app).into_iter().map(|f| (f, true)).collect(),
+            ..Browse::default()
+        };
+    };
+    let entries = std::fs::read_dir(&folder).into_iter().flatten().flatten();
+    let mut rows: Vec<(PathBuf, bool)> = entries
+        .map(|e| e.path())
+        .filter(|p| {
+            !p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with('.'))
+        })
+        .map(|p| (p.is_dir(), p))
+        .filter(|(dir, p)| *dir || crate::project_files::is_audio(p))
+        .map(|(dir, p)| (p, dir))
+        .collect();
+    let name = |p: &PathBuf| {
+        p.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
+    rows.sort_by(|a, b| {
+        (b.1.cmp(&a.1)).then_with(|| crate::ui::preset_picker::natural(&name(&a.0), &name(&b.0)))
+    });
+    Browse {
+        folder: Some(folder),
+        rows,
+        picked: Vec::new(),
+    }
 }
 
 impl State {
@@ -365,10 +539,10 @@ fn save(
     app: &mut AppCtx,
     (channel, module): (usize, i32),
     name: &str,
-    regions: &[Region],
+    (regions, dwp): (&[Region], bool),
     files: &[PathBuf],
 ) -> Nav {
-    let saved = app.files.save_instrument(name, regions, files);
+    let saved = app.files.save_instrument(name, regions, files, dwp);
     let failed = |err: String| {
         Nav::Swap(Overlay::Message {
             tag: TAG,

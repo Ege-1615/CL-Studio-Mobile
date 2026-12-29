@@ -1,6 +1,7 @@
 //! The PC interface's browser: the folders of sounds and songs as a tree, docked on the left. A click opens a folder or
 //! plays a sound; a sound dragged onto the playlist becomes an audio clip where it lands, and a double click puts it at
-//! the playhead; a double click on a song opens it.
+//! the playhead; a double click on a song opens it. `VSTS` holds each plugin's presets: a click on one loads it into that
+//! plugin on the current channel, a double click where there is none adds the plugin with it.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -13,9 +14,12 @@ use honeydew_audio::device::AudioCommand;
 use super::{lighter, title_bar};
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::FontSize;
-use crate::project_files::{Replace, SAMPLES_FOLDER, is_audio, is_project};
+use crate::plugins;
+use crate::project_files::plugin_presets::{self, PLUGIN_PRESETS, VSTS_FOLDER};
+use crate::project_files::{PRESET_EXT, Replace, SAMPLES_FOLDER, is_audio, is_project};
 use crate::ui::main_menu::SongEntry;
 use crate::ui::views::AppCtx;
+use crate::ui::views::preset_picker;
 use crate::ui::views::sample_picker::{self, Decoding};
 use crate::ui::{file_drag, tooltip, widgets};
 
@@ -38,6 +42,11 @@ pub struct Browser {
     rows: Option<(Vec<(String, PathBuf)>, Rc<Vec<Row>>)>,
     /// The first frame opened the user's samples.
     started: bool,
+    /// The library's changes as last read.
+    changes: u64,
+    /// The instrument plugin (`format:id`) to add a channel of, which the app takes, and the preset it then loads.
+    pub add: Option<&'static str>,
+    waiting: Option<PathBuf>,
 }
 
 /// A row as shown: its name, path and depth, and whether it is a folder.
@@ -48,9 +57,49 @@ struct Row {
     folder: bool,
 }
 
+/// A plugin's preset, in `VSTS`.
+fn is_preset(path: &Path) -> bool {
+    plugin_presets::is_plugin_preset(path)
+        || (path.extension().is_some_and(|e| e == PRESET_EXT)
+            && path.parent().is_some_and(|p| p.ends_with(PLUGIN_PRESETS)))
+}
+
+/// What is in `folder` of `VSTS`: folders and presets.
+fn presets_in(folder: &Path) -> Vec<SongEntry> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let entry = |path: PathBuf| {
+        let is_folder = path.is_dir();
+        let name = if is_folder {
+            path.file_name()
+        } else {
+            path.file_stem()
+        };
+        Some(SongEntry {
+            name: name?.to_string_lossy().into_owned(),
+            is_folder,
+            recency: 0,
+            path: path.clone(),
+        })
+    };
+    entries.filter_map(|e| entry(e.path())).collect()
+}
+
+/// The folder of the plugin whose presets' folder, or a file in it, `path` is.
+fn plugin_of(path: &Path) -> Option<String> {
+    let presets = path.ancestors().find(|p| p.ends_with(PLUGIN_PRESETS))?;
+    Some(
+        presets
+            .parent()?
+            .file_name()?
+            .to_string_lossy()
+            .into_owned(),
+    )
+}
+
 /// The entries the tree shows of a listing: folders and the files the app plays or opens, folders first, by name.
 fn shown(mut entries: Vec<SongEntry>) -> Vec<SongEntry> {
-    entries.retain(|e| e.is_folder || is_audio(&e.path) || is_project(&e.path));
+    entries
+        .retain(|e| e.is_folder || is_audio(&e.path) || is_project(&e.path) || is_preset(&e.path));
     entries.sort_by_key(|e| (!e.is_folder, e.name.to_lowercase()));
     entries
 }
@@ -69,6 +118,9 @@ impl Browser {
                 user.join(crate::ui::main_menu::SONGS_FOLDER),
             ));
         }
+        if let Some(vsts) = app.files.vsts_dir().filter(|dir| dir.is_dir()) {
+            roots.push((VSTS_FOLDER.to_owned(), vsts));
+        }
         for added in &app.settings.all_library_folders() {
             let path = PathBuf::from(added);
             let name = path
@@ -85,7 +137,12 @@ impl Browser {
                 || folder
                     .components()
                     .any(|c| c.as_os_str() == crate::ui::main_menu::SONGS_FOLDER);
+            let vsts = app
+                .files
+                .vsts_dir()
+                .is_some_and(|dir| folder.starts_with(dir));
             let listed = match songs {
+                _ if vsts => Ok(presets_in(folder)),
                 true => app.files.library.list(Some(folder)),
                 false => app.files.sample_library().list(Some(folder)),
             };
@@ -180,6 +237,19 @@ impl Browser {
             self.rows = None;
         }
 
+        if self.add.is_none()
+            && let Some(preset) = self.waiting.take()
+        {
+            self.load(app, &preset, false);
+        }
+        // A plugin told its presets.
+        let changes = app.files.library_changes();
+        if std::mem::replace(&mut self.changes, changes) != changes
+            && let Some(vsts) = app.files.vsts_dir()
+        {
+            self.listed.retain(|folder, _| !folder.starts_with(&vsts));
+            self.rows = None;
+        }
         let rows = self.rows(app);
         let clip = ui.clip_rect();
         ui.set_clip_rect(body.intersect(clip));
@@ -231,6 +301,8 @@ impl Browser {
             } else {
                 let kind = if audio {
                     IconId::AudioClip
+                } else if is_preset(&row.path) {
+                    IconId::RackTab
                 } else {
                     IconId::Music
                 };
@@ -267,7 +339,10 @@ impl Browser {
                     // Read again as it opens.
                     self.listed.remove(&row.path);
                     self.open.insert(row.path.clone());
+                    self.open_plugin(app, &row.path);
                 }
+            } else if is_preset(&row.path) {
+                self.load(app, &row.path.clone(), twice);
             } else if is_audio(&row.path) {
                 match twice {
                     true => file_drag::send(ui.ctx(), vec![row.path.clone()]),
@@ -279,6 +354,75 @@ impl Browser {
             }
         }
         self.play(ui, app);
+    }
+
+    /// Loads preset `path` into its plugin on the current channel; where that has none, a double click (`add`) adds it:
+    /// an effect there, an instrument on a channel of its own ([`Self::add`]).
+    fn load(&mut self, app: &mut AppCtx, path: &Path, add: bool) {
+        let Some(folder) = plugin_of(path) else {
+            return;
+        };
+        let current = *app.selected;
+        let Some(channel) = app.song.channels.get_mut(current) else {
+            return;
+        };
+        let its = |m: &&crate::song::ModuleInstance| {
+            let plugin = m.file.plugin.as_deref();
+            plugin.is_some_and(|p| plugins::folder_of(p).eq_ignore_ascii_case(&folder))
+        };
+        let mut id = channel.rack.modules.iter().find(its).map(|m| m.instance_id);
+        if id.is_none() && add {
+            let found = plugins::available()
+                .into_iter()
+                .find(|p| plugins::folder(p).eq_ignore_ascii_case(&folder));
+            let Some(plugin) = found else {
+                return app.files.flash("The plugin is not installed.");
+            };
+            if plugin.kind == plugins::PluginKind::Instrument {
+                self.add = Some(crate::song::plugin::intern(&plugin.uid));
+                self.waiting = Some(path.to_owned());
+                return;
+            }
+            let last = channel.rack.modules.len();
+            match plugins::add(&mut channel.rack, channel.id, &plugin.uid, last) {
+                Ok(new) => id = Some(new),
+                Err(why) => return app.files.flash(why),
+            }
+            app.song_edited(true);
+        }
+        let Some(id) = id else {
+            return app
+                .files
+                .flash("Double-click: adds the plugin with this preset.");
+        };
+        let loaded = (std::fs::read(path).map_err(|e| e.to_string())).and_then(|bytes| {
+            preset_picker::load_module(app, current, id, Some((path, &bytes)), None)
+        });
+        if let Err(why) = loaded {
+            app.files.flash(why);
+        }
+    }
+
+    /// A plugin's folder opens with its presets', which the plugin is asked for where it never ran.
+    fn open_plugin(&mut self, app: &mut AppCtx, folder: &Path) {
+        let Some(vsts) = app.files.vsts_dir() else {
+            return;
+        };
+        let presets = match folder.parent() {
+            Some(parent) if parent == vsts => folder.join(PLUGIN_PRESETS),
+            _ if folder.ends_with(PLUGIN_PRESETS) && folder.starts_with(&vsts) => folder.to_owned(),
+            _ => return,
+        };
+        if let Some(plugin) = plugin_of(&presets)
+            && presets_in(&presets).is_empty()
+            && crate::plugins::presets_of(&plugin)
+        {
+            for told in crate::plugins::take_presets() {
+                app.files.keep_plugin_presets(&told);
+            }
+        }
+        self.listed.remove(&presets);
+        self.open.insert(presets);
     }
 
     /// Plays the sound last clicked once it is decoded.

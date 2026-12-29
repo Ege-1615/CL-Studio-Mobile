@@ -16,7 +16,7 @@ use crate::smf::{self, import::ImportOpts};
 use crate::song::{
     Channel, ChannelKind, DrumGrid, DrumKit, Lane, LaneKind, PPQ, SamplerSlot, Song,
 };
-use crate::ui::clips::{delete_clips, ClipRef, Emptied};
+use crate::ui::clips::{ClipRef, Emptied, delete_clips};
 use crate::ui::preview::ClipKey;
 use crate::ui::rack::PresetTarget;
 use crate::ui::track_menu::TrackOp;
@@ -365,6 +365,15 @@ impl HoneydewApp {
                 let pitch = crate::song::AutomationTarget::PITCH_BEND;
                 self.add_automation_track(channel, pitch, tick)
             }
+            TrackOp::ReverseSample => {
+                let sampler = crate::song::SynthKind::DwSampler.type_id();
+                let rack = &mut self.song.channels[channel].rack;
+                let module = rack.modules.iter_mut().find(|m| m.type_id == sampler);
+                if let Some(v) = module.and_then(|m| m.params.get_mut(8)) {
+                    *v = f32::from(u8::from(*v == 0.0));
+                    self.song_edited(SongEdit::Untracked, tick);
+                }
+            }
             // Disabled in the menu (see `TrackOp`).
             TrackOp::SyncAllSamples => {}
             // The playlist lets go of a selected clip that no longer shows (`Clips::show`); the audio never reads it:
@@ -532,6 +541,23 @@ impl HoneydewApp {
         }
         self.rekey(&shifts);
         self.song_edited(SongEdit::Final, tick);
+    }
+
+    /// `DWP creator` (WL Studio): a new DW Sampler at `at`, and the instrument builder over it.
+    pub(super) fn dwp_creator(&mut self, at: usize, tick: u64) {
+        let before = self.song.channels.len();
+        let sampler = crate::song::SynthKind::DwSampler;
+        self.insert_channel(at, ChannelKind::Synth(sampler), tick);
+        let made = (self.song.channels.len() > before).then(|| self.song.channels.get(at));
+        let rack = made.flatten().map(|c| &c.rack.modules);
+        let module = rack.and_then(|m| m.iter().find(|m| m.type_id == sampler.type_id()));
+        if let Some(module) = module.map(|m| m.instance_id) {
+            self.navigate(Nav::Open(Overlay::InstrumentBuilder {
+                channel: at,
+                module,
+                files: Vec::new(),
+            }));
+        }
     }
 
     /// `Insert Channel`'s pick, and the add-channel `+`'s at the end: a channel of `kind` at index `at`, selected. A
@@ -814,8 +840,16 @@ impl HoneydewApp {
             .filter_map(|&c| Some(self.song.channels.get(c)?.name.as_str()))
             .collect();
         let lines = emptied_question(clips.len(), &names, e.lanes.len());
-        let with = if names.is_empty() { "With lane" } else { "With channel" };
-        let only = if clips.len() == 1 { "Clip only" } else { "Clips only" };
+        let with = if names.is_empty() {
+            "With lane"
+        } else {
+            "With channel"
+        };
+        let only = if clips.len() == 1 {
+            "Clip only"
+        } else {
+            "Clips only"
+        };
         self.asked = Some(Asked::Emptied(clips, e));
         self.navigate(Nav::Open(Overlay::Message {
             tag: EMPTIED_TAG,
