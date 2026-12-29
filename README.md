@@ -25,8 +25,12 @@ Windows version and, as an experiment, on 64-bit Android phones.
 - Two interfaces, Mobile and PC (SETTINGS > `Interface:`)
 - Opens `.flp`, `.flm` and `.mid` projects and saves `.flp` with slide notes
 - FLP files keep FL Studio's own SoundFont Player, Slicex, Fruity Slicer, DirectWave, FPC and Sytrus channels, and the
-  settings of most of its mixer effects
-- 23 WL Studio Plugins (synths, samplers, effects) and six effects of its own
+  settings of most of its mixer effects; Gross Beat opens as `WL Beat Bender` with the project's own patterns, and the
+  synthesizers whose settings can't be read get one of WL Studio's
+- 43 WL Studio Plugins (synths, samplers, effects) and six effects of its own
+- Master pitch with automation, and reversed samples, also from an FLP
+- Plugin presets listed under `VSTS/<plugin>/Presets`, for the plugins that tell theirs
+- DWP creator: a `.dwp` instrument of your own samples
 - VST2, VST3 and CLAP plugins on Windows, with slide notes, and on 64-bit Android phones (experimental: SETTINGS >
   Plugins > `Download`, without the plugins' own windows); `.sf2` and `.dwp` instruments from
   your own library and SoundFont folders
