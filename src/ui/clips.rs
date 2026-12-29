@@ -1771,6 +1771,10 @@ impl Clips {
             ui.ctx().request_repaint();
         }
         let mut edited = false;
+        // All of them the same way: backwards, unless each one is.
+        let backwards = (targets.iter().filter_map(|&r| find(app.song, r)))
+            .filter_map(|c| c.file.sample.as_deref())
+            .all(|slot| slot.file.reverse);
         for &r in &targets {
             let Some(lane) = lane_mut(app.song, r.channel, r.lane) else {
                 continue;
@@ -1785,6 +1789,13 @@ impl Clips {
                     clip.muted = muted;
                     changed
                 }
+                (Some(MoreOp::Reverse), Some(clip)) => match clip.file.sample.as_deref_mut() {
+                    Some(slot) => {
+                        slot.file.reverse = !backwards;
+                        true
+                    }
+                    None => false,
+                },
                 _ => false,
             };
         }
@@ -3231,6 +3242,8 @@ pub enum MoreOp {
     StretchTo(u8),
     PitchStep(i8),
     StretchReset,
+    /// WL Studio: the clips' samples played backwards, or forwards again.
+    Reverse,
     /// A Honeydew addition (#162, #206): `Detect key...` opens the sample's key page.
     DetectKey,
 }
@@ -3518,6 +3531,8 @@ fn stretch_pick(song: &mut Song, r: ClipRef, (frames, rate): (usize, u32), op: M
 pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupItem<MoreOp>> {
     let any = |f: &dyn Fn(&Clip) -> bool| clips.iter().any(|c| f(c));
     let one = (clips.len() == 1).then(|| clips[0]);
+    let backwards = (clips.iter().filter_map(|c| c.file.sample.as_deref()))
+        .all(|slot| slot.file.reverse);
     [
         (MoreOp::Slice, "Slice", any(&|c| contains(c, playhead))),
         (
@@ -3530,6 +3545,7 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
         (MoreOp::Unmute, "Unmute", any(&|c| c.muted)),
     ]
     .into_iter()
+    .chain(any(&|c| c.file.sample.is_some()).then_some((MoreOp::Reverse, "Reverse", true)))
     .chain(
         (one.and_then(|c| c.file.sample.as_deref()))
             .and_then(sample_cache::SampleKey::of_slot)
@@ -3547,6 +3563,7 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
     .enumerate()
     .map(|(row, (op, label, enabled))| PopupItem {
         disabled: !enabled,
+        dot: op == MoreOp::Reverse && backwards,
         ..PopupItem::new(op, 0, row, label)
     })
     .collect()

@@ -87,6 +87,23 @@ fn main() {
                 peak = l.iter().chain(&r).fold(peak, |p, s| p.max(s.abs()));
             }
             times.sort();
+            let presets = plugin.presets();
+            if presets.len() > 1 {
+                let value = |p: &dyn os_host::Plugin| -> Vec<f64> {
+                    let ids = (0..p.param_count()).filter_map(|i| p.param_info(i));
+                    ids.filter_map(|i| p.param_value(i.id)).collect()
+                };
+                let before = value(&*plugin);
+                let loaded = plugin.load_preset(1);
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                plugin.refresh();
+                let moved = value(&*plugin).iter().zip(&before).filter(|(a, b)| a != b).count();
+                println!(
+                    "  {} presets ({:?}…), the second loaded: {loaded}, {moved} params moved",
+                    presets.len(),
+                    &presets[..presets.len().min(4)],
+                );
+            }
             let first = plugin.param_info(0);
             let text = first
                 .as_ref()

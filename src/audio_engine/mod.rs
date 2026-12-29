@@ -17,6 +17,7 @@ mod routing;
 pub(crate) mod samples;
 pub(crate) mod settings;
 pub(crate) mod slicer;
+mod align;
 mod slides;
 
 pub use input::{LiveInput, MONITOR_MAX_LAG_FRAMES, RecordTap, TakeStart};
@@ -113,6 +114,11 @@ pub enum EngineError {
 pub struct SongAudioEngine {
     audio: AudioPlayback,
     mixer: Mixer,
+    /// The waits that line the channels up behind plugins that answer late.
+    align: align::Align,
+    /// The song's master pitch in semitones, and as the instruments were last told it.
+    tuning: f32,
+    tuned: f32,
     /// Enabled by the audio command; the pool itself is prepared by the UI.
     multi_core: bool,
     /// Chase notes (PR #199, a Honeydew deviation, off unless the setting sends it): a re-sync starts the notes that
@@ -299,6 +305,7 @@ impl SongAudioEngine {
         let mut clips = Vec::with_capacity(song.channels.len());
         let mut lives = Vec::with_capacity(song.channels.len());
         let mut meter_keys = Vec::new();
+        let mut late = Vec::with_capacity(song.channels.len());
         let wires = modulation::wired(song);
         // The sends' Enable and Level, as channel params 0x1000 / 0x2000 + the target's id.
         let mut initial: Vec<_> = (mixes.iter().enumerate())
@@ -406,8 +413,22 @@ impl SongAudioEngine {
                 sample_rate,
                 tempo_bpm,
             )?);
+            // One module after the other, but the instruments, which play side by side.
+            let on = |id: &i32| {
+                let module = channel.rack.modules.iter().find(|m| m.instance_id == *id);
+                module.is_some_and(|m| m.params.first().is_none_or(|&v| v >= 0.5))
+            };
+            let played = (modules.iter().filter(|(id, _)| on(id)))
+                .map(|(_, m)| m.instrument.latency())
+                .max();
+            let through = (channel.rack.modules.iter().map(|m| m.instance_id))
+                .filter(on)
+                .filter_map(|id| bridge.audio.effect(channel_index, id))
+                .map(|effect| effect.external_latency());
+            late.push(played.unwrap_or(0) + through.sum::<usize>());
             instruments.push(modules);
         }
+        let align = align::Align::new(&late, &mixes, mixer.order());
         // By param, as the timelines are: `restore_params` looks one up for each.
         initial.sort_by_key(|&(channel, instance_id, index, _)| (channel, instance_id, index));
         let mut traces = Vec::new();
@@ -459,6 +480,9 @@ impl SongAudioEngine {
         let mut engine = Self {
             audio: bridge.audio,
             mixer,
+            align,
+            tuning: 0.0,
+            tuned: f32::NAN,
             multi_core: false,
             truncated_notes: false,
             instruments,
@@ -595,6 +619,11 @@ impl SongAudioEngine {
         Some(&mut kit.sampler)
     }
 
+    /// How many frames the output lies behind the song: the plugins' latency.
+    pub fn latency(&self) -> usize {
+        self.align.total
+    }
+
     /// Every instrument of `channel`.
     fn instruments_of(
         &mut self,
@@ -641,6 +670,10 @@ impl SongAudioEngine {
         if (channel, instance_id, index) == (0, 0, TEMPO_PARAM) {
             self.set_tempo(automated_tempo(value) as f32);
             return false;
+        }
+        // The master's Pitch Bend is the song's pitch, an octave each way.
+        if (channel, instance_id, index) == (0, 0, PITCH_BEND as i32) {
+            self.tuning = crate::song::master_semitones(value);
         }
         if instance_id == 0
             && let Some((target, level)) = self.routing.send(index)
@@ -831,6 +864,18 @@ impl SongAudioEngine {
             start_beat: self.beat(),
             playing: self.rolling(),
         };
+        if self.tuned != self.tuning {
+            self.tuned = self.tuning;
+            for (_, module) in self.instruments.iter_mut().flatten() {
+                module.instrument.set_tuning(self.tuning);
+            }
+            for kit in self.kits.iter_mut().flatten() {
+                kit.sampler.set_tuning(self.tuning);
+            }
+            for clips in self.clips.iter_mut().flatten() {
+                clips.sampler.set_tuning(self.tuning);
+            }
+        }
         // Pads, clips and input first, into their channel's (or a pad's send target's) buffer; then each channel's rack
         // runs on it in order, in place, every instrument adding at its own position.
         for kit in self.kits.iter_mut().flatten() {
@@ -911,6 +956,7 @@ impl SongAudioEngine {
                     {
                         return false;
                     }
+                    self.align.wait(*index, &mut buffers[*index]);
                     tap_keys(mixer, processors, buffers, *index);
                     mixer.route_stage(buffers, stage);
                     continue;
@@ -937,6 +983,7 @@ impl SongAudioEngine {
                     return false;
                 }
                 for &index in &mixer.stages()[stage] {
+                    self.align.wait(index, &mut buffers[index]);
                     tap_keys(mixer, processors, buffers, index);
                 }
                 mixer.route_stage(buffers, stage);
@@ -960,6 +1007,7 @@ impl SongAudioEngine {
             {
                 return false;
             }
+            self.align.wait(index, &mut buffers[index]);
             tap_keys(&self.mixer, audio, buffers, index);
             self.mixer.route_channel(buffers, index);
         }
@@ -3298,6 +3346,59 @@ mod tests {
         engine.render(&mut vec![0.0; 36_000 * 2], 2);
         engine.seek(u64::from(PPQ) / 2);
         assert_eq!(limits(&engine), (Some(0.8), Some(0.5)), "a seek");
+    }
+
+    /// The master's Pitch Bend is the song's pitch: every kind of instrument an octave up at its top, from the start and
+    /// by automation, and no effect of it on the notes' own bends.
+    #[test]
+    fn the_masters_pitch_moves_every_instrument() {
+        let crossings = |kind: SynthKind, pitch: f32, automated: bool| {
+            let mut song = Song {
+                tempo_bpm: 120.0,
+                ..Song::default()
+            };
+            song.add_channel(ChannelKind::Synth(kind));
+            let clip = song.channels[1].lanes[0].add_clip(0, 4.0);
+            clip.events.push(Event::Note {
+                pos: 0,
+                len_beats: 4.0,
+                key: 57,
+                velocity: 200,
+                pan: 127,
+                slide: false,
+            });
+            if automated {
+                let target = crate::song::AutomationTarget::PITCH_BEND;
+                let lane = song.channels[0].add_automation_lane(target);
+                let clip = lane.add_clip(0, 4.0);
+                clip.events.push(Event::Automation {
+                    pos: 0,
+                    value: pitch,
+                    control: false,
+                });
+            } else {
+                song.channels[0].params.0[4] = pitch;
+            }
+            let mut engine = SongAudioEngine::new(&song, 48_000.0).unwrap();
+            engine.play();
+            let mut out = vec![0.0; 24_000 * 2];
+            engine.render(&mut out, 2);
+            // Its autocorrelation's best lag is its period.
+            let x: Vec<f32> = out.chunks(2).skip(8000).map(|f| f[0]).collect();
+            let near = |lag: usize| -> f32 { x.iter().zip(&x[lag..]).map(|(a, b)| a * b).sum() };
+            let own = near(0);
+            assert!(own > 1e-3, "{kind:?} is silent");
+            (60..500).find(|&lag| {
+                near(lag) > 0.6 * own && near(lag) >= near(lag - 1) && near(lag) >= near(lag + 1)
+            })
+        };
+        for kind in [SynthKind::MiniSynth, SynthKind::ThreeXOsc, SynthKind::TransistorBass] {
+            let at = crossings(kind, 0.5, false).unwrap_or_else(|| panic!("{kind:?}"));
+            for automated in [false, true] {
+                let up = crossings(kind, 1.0, automated).expect("a pitch");
+                assert!(up.abs_diff(at / 2) <= 2, "{kind:?} {automated}: {at} {up}");
+            }
+        }
     }
 
     /// #59: a Pitch Bend lane plays its curve a step a tick, not a step a level (128 of them): over a

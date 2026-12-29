@@ -199,6 +199,11 @@ fn command() -> Option<Command> {
         .env("BOX64_LOG", "0")
         .env("BOX64_NOBANNER", "1")
         .env("BOX64_NORCFILES", "1")
+        // A plugin's threads count on a PC's order of memory writes, and its sums on a PC's rounding: without these its
+        // sound can come out broken.
+        .env("BOX64_DYNAREC_STRONGMEM", "1")
+        .env("BOX64_DYNAREC_FASTROUND", "0")
+        .env("BOX64_DYNAREC_FASTNAN", "0")
         .env("BOX64_LD_LIBRARY_PATH", dir.join("x64lib"))
         .env("GLIBC_TUNABLES", "glibc.pthread.rseq=0");
     Some(command)

@@ -365,6 +365,15 @@ impl HoneydewApp {
                 let pitch = crate::song::AutomationTarget::PITCH_BEND;
                 self.add_automation_track(channel, pitch, tick)
             }
+            TrackOp::ReverseSample => {
+                let sampler = crate::song::SynthKind::DwSampler.type_id();
+                let rack = &mut self.song.channels[channel].rack;
+                let module = rack.modules.iter_mut().find(|m| m.type_id == sampler);
+                if let Some(v) = module.and_then(|m| m.params.get_mut(8)) {
+                    *v = f32::from(u8::from(*v == 0.0));
+                    self.song_edited(SongEdit::Untracked, tick);
+                }
+            }
             // Disabled in the menu (see `TrackOp`).
             TrackOp::SyncAllSamples => {}
             // The playlist lets go of a selected clip that no longer shows (`Clips::show`); the audio never reads it:

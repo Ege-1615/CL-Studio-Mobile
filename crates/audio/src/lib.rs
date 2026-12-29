@@ -285,6 +285,10 @@ pub trait ExternalEffect: Send {
     }
     /// Clears its tails and delay lines (ResetSound).
     fn reset(&mut self);
+    /// How many frames its sound lies behind what goes in (a plugin's own word): the channels beside it wait for it.
+    fn latency(&self) -> usize {
+        0
+    }
     /// A controller plugin's output (0…1) as its last block left it, which its link sets its target to; `None` for
     /// any other effect, or before its first output.
     fn control(&self) -> Option<f32> {
@@ -616,6 +620,11 @@ impl AudioEffect {
     /// An [`ExternalEffect`]'s module ([`Self::external`]).
     pub fn is_external(&self) -> bool {
         self.external.is_some()
+    }
+
+    /// An external effect's own latency, in frames.
+    pub fn external_latency(&self) -> usize {
+        self.external.as_ref().map_or(0, |e| e.effect.latency())
     }
 
     pub fn type_id(&self) -> u16 {

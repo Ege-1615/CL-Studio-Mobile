@@ -3,20 +3,25 @@
 //! the same [`ScreenActions`] and [`Nav`]s as the mobile interface's transport bar.
 
 use eframe::egui::{Align2, Color32, Id, Pos2, Rect, Response, Sense, Ui, pos2, vec2};
+use honeydew_audio::device::AudioCommand;
 
 use super::{Pc, Window, lighter};
 use crate::history::Step;
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::FontSize;
 use crate::project_files::Replace;
-use crate::song::PPQ;
-use crate::theme::RECORD_COLOR;
+use crate::midi::links;
+use crate::params::MASTER_PITCH;
+use crate::song::{AutomationTarget, PPQ};
+use crate::theme::{RECORD_COLOR, channel_color};
 use crate::ui::buttons::gradient;
 use crate::ui::main_screen::{MainScreen, ScreenActions, ScreenInput};
+use crate::ui::ctrl_menu::Touch;
 use crate::ui::popup::{self, PopupItem};
 use crate::ui::tempo::transport_bpm_text;
 use crate::ui::transport_extras;
 use crate::ui::views::{AppCtx, MenuTab, Nav, Overlay, View};
+use crate::ui::widgets::{Control, ParamMenu};
 use crate::ui::{UiCtx, tooltip, widgets};
 
 /// A menu of the menu bar.
@@ -206,6 +211,52 @@ fn display(ui: &Ui, cx: &UiCtx, r: Rect) {
         .rect_stroke(r, radius, line, eframe::egui::StrokeKind::Inside);
 }
 
+/// The song's pitch in `r`: its knob (the master's Pitch Bend, as on its mixer strip) and the semitones beside it. Its
+/// menu adds its automation track.
+fn pitch(ui: &mut Ui, app: &mut AppCtx, screen: &mut MainScreen, r: Rect) {
+    let (cx, target) = (app.cx, AutomationTarget::PITCH_BEND);
+    let index = target.param as usize;
+    let Some(master) = app.song.channels.first_mut() else {
+        return;
+    };
+    display(ui, &cx, r);
+    let id = Id::new("pc pitch");
+    let (dial, label) = r.split_left_right_at_x(r.left() + r.height());
+    let links = links::links(&master.file.cc_links);
+    let color = channel_color(master.hue, cx.theme).to_color32();
+    let control = Control {
+        menu: ParamMenu::bound(links::has(&links, 0, target.param)),
+        ring_text: false,
+        ..Control::new(id, dial.shrink(0.1 * cx.m.u(1.0)), "", color, 0.5)
+    };
+    let text = |v| MASTER_PITCH.display_text(v);
+    let mut value = master.params.0[index];
+    let changed = widgets::knob(ui, &cx, &control, &mut value, text).changed();
+    master.params.0[index] = value;
+    widgets::shrink(
+        ui.painter(),
+        cx.m,
+        label.shrink(0.12 * cx.m.u(1.0)),
+        Align2::CENTER_CENTER,
+        &text(value),
+        10,
+        cx.theme.colors.text.to_color32(),
+    );
+    tooltip::tip(ui, label, "Master pitch", None);
+    if let Some(touch) = Touch::new(target, widgets::signal(ui, id)) {
+        screen.touch = Some((0, touch));
+    }
+    if changed {
+        app.channel_param_edited();
+        app.audio.send(AudioCommand::SetParam {
+            channel: 0,
+            instance_id: 0,
+            index: target.param,
+            value,
+        });
+    }
+}
+
 /// Draws the toolbar in `rect` and takes its clicks. `title` is the song's name.
 #[allow(clippy::too_many_arguments)]
 pub fn show(
@@ -309,7 +360,7 @@ pub fn show(
     };
     let mut x = left + 0.2 * u;
     // All of it shows: the slots narrow together where the full ones do not fit.
-    let all = 8.7 * u + 12.15 * h + 18.0 * 0.12 * u;
+    let all = 10.6 * u + 13.15 * h + 19.0 * 0.12 * u;
     let fit = ((rect.right() - 0.1 * u - x) / all).clamp(0.3, 1.0);
     let pad = 0.12 * u * fit;
     let mut slot = |w: f32| {
@@ -398,6 +449,7 @@ pub fn show(
     if hit.clicked() {
         navs.push(Nav::Toggle(Overlay::TempoEditor));
     }
+    pitch(ui, app, screen, slot(h + 1.9 * u));
 
     // The windows.
     slot(gap);

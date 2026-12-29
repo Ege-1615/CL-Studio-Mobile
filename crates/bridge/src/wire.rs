@@ -17,6 +17,9 @@ pub const LOAD: u8 = 7;
 pub const TEXT: u8 = 8;
 pub const SET_PARAM: u8 = 9;
 pub const OFFLINE: u8 = 10;
+pub const PRESETS: u8 = 11;
+pub const PRESET: u8 = 12;
+pub const VALUES: u8 = 13;
 
 /// The kinds of an event in a [`PROCESS`] frame: an offset, a key, voice or param, then values.
 pub const NOTE_START: u8 = 1;
@@ -105,6 +108,22 @@ impl In {
         from.read_exact(&mut self.data)?;
         self.at = 1;
         Ok(self.data[0])
+    }
+
+    /// Takes the first frame off `inbox`, where it holds a whole one, over this one.
+    pub fn take_from(&mut self, inbox: &mut Vec<u8>) -> bool {
+        let Some(len) = inbox.first_chunk::<4>() else {
+            return false;
+        };
+        let end = 4 + (u32::from_le_bytes(*len) as usize).clamp(1, MOST);
+        if inbox.len() < end {
+            return false;
+        }
+        self.data.clear();
+        self.data.extend(&inbox[4..end]);
+        self.at = 1;
+        inbox.drain(..end);
+        true
     }
 
     fn take<const N: usize>(&mut self) -> [u8; N] {

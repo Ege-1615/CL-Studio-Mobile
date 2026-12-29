@@ -8,7 +8,7 @@ use crate::midi::route::Target;
 use crate::midi::{MidiMsg, Out};
 use crate::params::{self, ParamKind, ParamSpec, menu_index, menu_value};
 use crate::song::points::{self, Point, PointKey};
-use crate::song::{AutomationTarget, Channel, Clip, LaneKind, PPQ, Song};
+use crate::song::{AutomationTarget, Channel, ChannelKind, Clip, LaneKind, PPQ, Song};
 use crate::ui::views::SongEdit;
 
 /// The beats a recording clip starts on a multiple of: start = floor(beat/4)·4 (4, not the bar's b).
@@ -307,6 +307,9 @@ pub(super) fn start(tick: u64) -> u64 {
 pub(crate) fn spec(ch: &Channel, target: AutomationTarget) -> Option<ParamSpec> {
     let index = usize::try_from(target.param);
     Some(match target.instance_id {
+        0 if target == AutomationTarget::PITCH_BEND && ch.kind == ChannelKind::Master => {
+            params::MASTER_PITCH
+        }
         0 => *params::CHANNEL_PARAMS.get(index.ok()?)?,
         id if id < 0 => *params::DRUM_SLOT_PARAMS.get(index.ok()?)?,
         id => match index {

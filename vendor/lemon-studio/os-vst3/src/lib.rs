@@ -723,6 +723,35 @@ impl Plugin {
             .collect();
     }
 
+    /// WL Studio (vendored addition): the program-change parameter, its steps and the names of the programs it picks.
+    fn program_param(&self) -> Option<(u32, u32, Vec<String>)> {
+        const IS_PROGRAM_CHANGE: i32 = 1 << 15;
+        let c = self.controller.as_ref()?;
+        let units = c.cast::<dyn IUnitInfo>()?;
+        unsafe {
+            let count = c.get_parameter_count().clamp(0, 100_000);
+            let param = (0..count).find_map(|i| {
+                let mut info: ParameterInfo = std::mem::zeroed();
+                let read = c.get_parameter_info(i, &mut info) == kResultOk;
+                (read && info.flags & IS_PROGRAM_CHANGE != 0 && info.step_count > 0).then_some(info)
+            })?;
+            let list = (0..units.get_unit_count()).find_map(|i| {
+                let mut unit: UnitInfo = std::mem::zeroed();
+                let read = units.get_unit_info(i, &mut unit) == kResultOk;
+                (read && unit.id == param.unit_id && unit.program_list_id >= 0).then_some(unit.program_list_id)
+            })?;
+            let steps = param.step_count.min(4095) as u32;
+            let names: Vec<String> = (0..=steps as i32)
+                .map(|i| {
+                    let mut name = [0i16; 256];
+                    units.get_program_name(list, i, name.as_mut_ptr().cast());
+                    from_utf16(&name).trim().to_owned()
+                })
+                .collect();
+            names.iter().any(|n| !n.is_empty()).then_some((param.id, steps, names))
+        }
+    }
+
     /// Honeydew (vendored addition): the controllers' parameters, from the controller's IMidiMapping (UI thread).
     fn read_midi_map(&mut self) {
         self.midi_map = vec![u32::MAX; 130];
@@ -1383,6 +1412,29 @@ impl os_host::Plugin for Plugin {
         self.shared.push_value(id, v);
         os_host::wake();
         true
+    }
+
+    // WL Studio (vendored addition): the names of the program list its program-change parameter picks from, else a
+    // preset parameter's values.
+    fn presets(&self) -> Vec<String> {
+        match self.program_param() {
+            Some((_, _, names)) => names,
+            None => {
+                let Some((id, steps)) = os_host::preset_param(self) else { return Vec::new() };
+                os_host::preset_names(self, id, steps)
+            }
+        }
+    }
+
+    fn load_preset(&mut self, index: usize) -> bool {
+        let (id, steps) = match self.program_param() {
+            Some((id, steps, _)) => (id, steps),
+            None => match os_host::preset_param(self) {
+                Some(found) => found,
+                None => return false,
+            },
+        };
+        index <= steps as usize && self.set_param(id, index as f64 / f64::from(steps))
     }
 
     fn take_param_events(&mut self) -> Vec<os_host::ParamEvent> {

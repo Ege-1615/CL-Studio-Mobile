@@ -632,6 +632,8 @@ pub struct MiniSynth {
     held: [f32; 128],
     /// Channel Pitch Bend, 4w − 2 semitones (fixed ±2, unsmoothed).
     bend: f32,
+    /// The song's master pitch, semitones.
+    pub(crate) tuning: f32,
     mod_wheel: f32,
     rng: Rng,
     /// Frames into the current control block.
@@ -675,6 +677,7 @@ impl MiniSynth {
             last_key: None,
             held: [NOT_HELD; 128],
             bend: 0.0,
+            tuning: 0.0,
             mod_wheel: 0.0,
             rng: Rng(Rng::SEED),
             block_pos: 0,
@@ -1082,6 +1085,7 @@ impl MiniSynth {
         let pitch = voice.pitch
             + self.control.transpose
             + self.bend
+            + self.tuning
             + self.control.lfo_pitch
             + voice.slide[0]
             + 0.08 * voice.drift;

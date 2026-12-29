@@ -500,6 +500,8 @@ pub struct Slicer {
     params: [f32; 7],
     voices: Vec<Voice>,
     age: u64,
+    /// The song's master pitch, semitones.
+    tuning: f32,
 }
 
 impl Slicer {
@@ -519,6 +521,7 @@ impl Slicer {
             params: DEFAULTS,
             voices: vec![Voice::default(); VOICES],
             age: 0,
+            tuning: 0.0,
         }
     }
 
@@ -530,6 +533,10 @@ impl Slicer {
 
 /// Pitch bend is ignored: the trait's no-op `set_controller`. Slides move the sounding slices (Honeydew change).
 impl Instrument for Slicer {
+    fn set_tuning(&mut self, semitones: f32) {
+        self.tuning = semitones;
+    }
+
     fn set_parameter(&mut self, index: usize, value: f32) {
         if let Some(param) = self.params.get_mut(index) {
             *param = value;
@@ -623,7 +630,7 @@ impl Instrument for Slicer {
     fn process(&mut self, left: &mut [f32], right: &mut [f32], _context: ProcessContext) {
         let Some(sample) = &self.sample else { return };
         // Pitch and speed together, by resampling: ratio 2^(s·(1/12)), all in f64.
-        let semitones = pitch_steps(self.params[PITCH]);
+        let semitones = pitch_steps(self.params[PITCH]) + f64::from(self.tuning);
         let step = f64::from(sample.sample_rate) / f64::from(self.device_rate)
             * (semitones * (1.0 / 12.0)).exp2();
         // The pad envelope's coefficients: instant (c = 1) when v < 0.001 or 50x⁴ < 0.001; Decay > 0.99 = no decay.

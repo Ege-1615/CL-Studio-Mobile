@@ -340,6 +340,8 @@ pub struct TransistorBass {
     block_frame: usize,
     // Per-sample coefficients.
     slide_k: f32,
+    /// The song's master pitch, semitones.
+    tuning: f32,
     pitch_k: f32,
     sweep_rise_k: f32,
     sweep_fall_k: f32,
@@ -382,6 +384,7 @@ impl TransistorBass {
             gains: [1.0; 2],
             block_frame: 0,
             slide_k: smoother(fs, SLIDE_T),
+            tuning: 0.0,
             pitch_k: smoother(fs, PITCH_T),
             sweep_rise_k: smoother(fs, SWEEP_RISE_T),
             sweep_fall_k: smoother(fs, SWEEP_FALL_T),
@@ -424,7 +427,7 @@ impl TransistorBass {
             } else {
                 self.pitch_k
             };
-        let f = 440.0 * ((self.pitch - 81.0) / 12.0).exp2();
+        let f = 440.0 * ((self.pitch + self.tuning - 81.0) / 12.0).exp2();
         let level = SawMips::level(f, fs);
         let osc = oscillator(
             self.mips,
@@ -476,6 +479,10 @@ impl TransistorBass {
 }
 
 impl Instrument for TransistorBass {
+    fn set_tuning(&mut self, semitones: f32) {
+        self.tuning = semitones;
+    }
+
     fn set_parameter(&mut self, index: usize, value: f32) {
         if index < PARAMETERS {
             self.params[index] = value.clamp(0.0, 1.0);
@@ -536,9 +543,9 @@ impl Instrument for TransistorBass {
     }
 
     fn reset(&mut self) {
-        let params = self.params;
+        let (params, tuning) = (self.params, self.tuning);
         *self = Self::new(self.fs);
-        self.params = params;
+        (self.params, self.tuning) = (params, tuning);
         self.configure();
     }
 

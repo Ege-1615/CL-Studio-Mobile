@@ -958,6 +958,27 @@ impl os_host::Plugin for Plugin {
         Plugin::load_state(self, data)
     }
 
+    // WL Studio (vendored addition): its programs, where it has more than one.
+    fn presets(&self) -> Vec<String> {
+        let count = self.inst.num_programs();
+        if count < 2 {
+            return Vec::new();
+        }
+        let name = |i: i32| {
+            let name = self.inst.text(op::PROGRAM_NAME_INDEXED, i);
+            if name.trim().is_empty() { format!("Program {}", i + 1) } else { name.trim().to_owned() }
+        };
+        (0..count.min(4096)).map(name).collect()
+    }
+
+    fn load_preset(&mut self, index: usize) -> bool {
+        let there = index < self.inst.num_programs().max(0) as usize;
+        if there {
+            host::host_edit(|| self.inst.dispatch(op::SET_PROGRAM, 0, index as isize, std::ptr::null_mut(), 0.0));
+        }
+        there
+    }
+
     fn latency(&self) -> u32 {
         if self.rate == 0 { 0 } else { self.latency }
     }
