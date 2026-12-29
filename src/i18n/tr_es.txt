@@ -499,3 +499,4 @@ The Windows plugin support could not be installed.|Windows plugin desteği kurul
 They are looked at now: find them under Add module.|Şimdi taranıyorlar: Modül ekle bölümünde bulursun.|Se están analizando: los encontrarás en Añadir módulo.
 If it doesn't show, it does not run on a phone.|Görünmezse telefonda çalışmıyor demektir.|Si no aparece, es que no funciona en un teléfono.
 Download the Windows plugin support in SETTINGS first: it runs them.|Önce AYARLAR'dan Windows plugin desteğini indir: pluginleri o çalıştırır.|Descarga antes la compatibilidad con plugins de Windows en AJUSTES: es la que los ejecuta.
+About 25 MB, and 200 MB of the phone's storage. Without Wi-Fi it uses your mobile data.|Yaklaşık 25 MB iner ve telefonda 200 MB yer kaplar. Wi-Fi yoksa mobil veri kullanılır.|Unos 25 MB, y 200 MB del almacenamiento del teléfono. Sin Wi-Fi usa tus datos móviles.

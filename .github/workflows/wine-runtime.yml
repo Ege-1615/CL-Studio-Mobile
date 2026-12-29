@@ -100,6 +100,9 @@ jobs:
           clean() { sudo pkill -9 -f 'all/|wineserver|box64|libwlloader|[.]exe'; sleep 1; }
           for v in none 11 13 16; do echo "--- filter $v"; j=$PWD/all/jail$v; [ $v = none ] && j=
             timeout -k 5 100 all/run.sh "$j" $PWD/all >o$v 2>&1; echo "ended $?"; clean; grep -v '^Surge \|^$\|misconfig' o$v | cut -c1-300 | tail -14; done
+          # What of a file is asked to be executable: the C library's own files, and nothing of Wine or a plugin.
+          (timeout -k 5 120 strace -f -y -e trace=mmap,mprotect -o st all/run.sh "" $PWD/all >o 2>&1); clean; grep -c 'restored true' o
+          echo "executable files:"; grep 'PROT_EXEC' st | grep -v 'MAP_ANON' | grep -o 'mprotect\|<[^>]*>' | sort | uniq -c | sort -rn | head -20
       - name: On Android
         run: |
           set +e

@@ -1285,6 +1285,12 @@ impl SettingsTab {
                 } else {
                     let found = crate::plugins::available().len();
                     let (_, failed) = crate::plugins::scan_counts();
+                    // Nothing was tried before a phone has what runs them.
+                    #[cfg(bridged)]
+                    let failed = match crate::plugins::bridge::installed() {
+                        true => failed,
+                        false => 0,
+                    };
                     match failed {
                         0 => format!("{} {found}", crate::i18n::tr("Plugins found:")),
                         _ => format!(

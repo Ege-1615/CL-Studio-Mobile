@@ -57,3 +57,27 @@ assert len(names) == 1, names
 s = s.replace(names[0], names[0] + "    if(signum==SIGSYS) return 0;    // WL Studio: see main.c\n")
 open(path, "w").write(s)
 P
+# Windows code is translated and never run where it lies, so its memory need not be executable. Android refuses an app
+# that right for a file's page once it was written to (SELinux's `execmod`), and for any file of the shared storage.
+python3 - <<'P'
+import re
+RULE = """
+// WL Studio: the guest's code is only read. The right to run it is kept in Box64's own table, and not asked of the kernel.
+#define WL_READS(prot) (((prot)&PROT_EXEC)?(((prot)&~PROT_EXEC)|PROT_READ):(prot))
+#define mprotect(addr, len, prot) mprotect(addr, len, WL_READS(prot))
+"""
+def put(path, at, before):
+    s = open(path).read()
+    assert s.count(at) == 1, (path, at)
+    s = s.replace(at, RULE + at if before else at + RULE)
+    open(path, "w").write(s)
+put("src/custommem.c", '#include "freq.h"\n', False)
+put("src/elfs/elfloader.c", '#include "x64tls.h"\n', False)
+put("src/wrapped/wrappedlibc.c", "EXPORT void* my_mmap64(x64emu_t* emu, void *addr, size_t length, int prot, int flags, int fd, ssize_t offset)\n", True)
+path = "src/wrapped/wrappedlibc.c"
+s = open(path).read()
+call = "    void* ret = box_mmap(addr, length, prot, flags, fd, offset);\n    int e = errno;\n    if(emu && box64_is32bits"
+assert s.count(call) == 1
+s = s.replace(call, call.replace("length, prot,", "length, emu?WL_READS(prot):prot,"))
+open(path, "w").write(s)
+P

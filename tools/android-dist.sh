@@ -46,6 +46,8 @@ if [ -z "$base" ]; then
 fi
 # signalsmith-stretch's C++ links libc++_shared.so, which the APK has to ship beside libhoneydew.so.
 cargo ndk -t arm64-v8a -t armeabi-v7a --platform 26 --link-libcxx-shared -o "$HONEYDEW_ANDROID_BUILD_DIR/jniLibs" rustc --release --locked --lib -- -C link-arg=-Wl,-z,max-page-size=16384
+# A crate that is also built as a library of its own: it is linked in, and nothing loads the file.
+rm -f "$HONEYDEW_ANDROID_BUILD_DIR"/jniLibs/*/libsevenz_rust2-*.so
 # What starts Windows plugins (tools/wine): Android runs programs only from among the app's libraries. The rest downloads.
 arm64=$HONEYDEW_ANDROID_BUILD_DIR/jniLibs/arm64-v8a
 "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/bin/aarch64-linux-android26-clang -O2 -s -Wl,-z,max-page-size=16384 \
