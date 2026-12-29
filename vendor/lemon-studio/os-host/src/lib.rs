@@ -173,6 +173,27 @@ pub const NOTE_MOD_X: &str = "Filter frequency (modulation X)";
 /// The same for a note's mod Y.
 pub const NOTE_MOD_Y: &str = "Filter bandwidth (modulation Y)";
 
+/// WL Studio (vendored addition): the texts of parameter `id`'s values.
+pub fn preset_names<P: Plugin + ?Sized>(plugin: &P, id: u32, steps: u32) -> Vec<String> {
+    let text = |i: u32| plugin.param_text(id, f64::from(i) / f64::from(steps)).unwrap_or_default();
+    (0..=steps).map(|i| text(i).trim().to_owned()).collect()
+}
+
+/// WL Studio (vendored addition): the parameter of `plugin` that picks a preset, and its steps.
+pub fn preset_param<P: Plugin + ?Sized>(plugin: &P) -> Option<(u32, u32)> {
+    (0..plugin.param_count().min(512)).filter_map(|i| plugin.param_info(i)).find_map(|p| {
+        let name = p.name.to_lowercase();
+        let picks = name.split(|c: char| !c.is_alphanumeric()).any(|w| ["preset", "presets", "program", "patch"].contains(&w));
+        // A plugin without steps may still count: its range says so.
+        let whole = (p.max - p.min).round();
+        let steps = match p.steps {
+            0 if p.max - p.min == whole && (2.0..4096.0).contains(&whole) => whole as u32,
+            n => n,
+        };
+        (picks && !p.read_only && (2..4096).contains(&steps)).then_some((p.id, steps))
+    })
+}
+
 /// A plugin instance, whatever its format.
 ///
 /// Main-thread calls (everything except the `Instrument` / `HostedEffect` methods) come from the UI thread only.
@@ -275,6 +296,18 @@ pub trait Plugin: Instrument + HostedEffect + Send {
         let _ = (id, value);
         false
     }
+    /// WL Studio (vendored addition): the names of the presets the plugin brings, in its order: by default the values of
+    /// a parameter that picks one.
+    fn presets(&self) -> Vec<String> {
+        preset_param(self).map_or_else(Vec::new, |(id, steps)| preset_names(self, id, steps))
+    }
+    /// Loads preset `index` of [`Self::presets`]. Its parameters may follow a moment later.
+    fn load_preset(&mut self, index: usize) -> bool {
+        let Some((id, steps)) = preset_param(self) else { return false };
+        index <= steps as usize && self.set_param(id, index as f64 / f64::from(steps))
+    }
+    /// The parameters may have changed by themselves: a plugin that keeps a copy of their values reads them again.
+    fn refresh(&mut self) {}
     /// Parameter changes the plugin made by itself since the last call (its editor), oldest first.
     fn take_param_events(&mut self) -> Vec<ParamEvent> {
         Vec::new()

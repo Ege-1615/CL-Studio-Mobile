@@ -79,6 +79,17 @@ pub static CHANNEL_PARAMS: &[P] = &[
     P::plain("Aftertouch", 0.0),
 ];
 
+/// The master's Pitch Bend, which is the song's pitch (WL Studio): an octave each way, in semitones.
+pub const MASTER_PITCH: P = P::cont("Pitch", 0.5, Display::Custom(master_pitch));
+
+fn master_pitch(v: f32) -> String {
+    let semitones = crate::song::master_semitones(v);
+    match (semitones * 100.0).round() / 100.0 {
+        0.0 => "0 st".into(),
+        s => format!("{s:+} st"),
+    }
+}
+
 /// A module's common params in `SMPR` order, `[Post Gain, Mix, Wet Pan]`.
 pub const COMMON_PARAMS: [P; 3] = [
     P::cont("Post Gain", 0.5, Display::Custom(post_gain)),

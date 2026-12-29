@@ -455,6 +455,8 @@ pub struct DwSampler {
     last: Option<f32>,
     rng: u32,
     bend: f32,
+    /// The song's master pitch, semitones.
+    tuning: f32,
     midi: Midi,
     sample_rate: f32,
 }
@@ -478,6 +480,7 @@ impl DwSampler {
             last: None,
             rng: 0x9E37_79B9,
             bend: 0.0,
+            tuning: 0.0,
             midi,
             sample_rate,
         }
@@ -764,7 +767,7 @@ impl Instrument for DwSampler {
                 let filter_env = voice.filter_env.advance(&block.filter_env);
                 let pitch_env = voice.pitch_env.advance(&block.pitch_env);
                 voice.glide = flush(voice.glide * block.glide);
-                let pitch = f32::from(voice.key) + voice.glide + voice.slide[0];
+                let pitch = f32::from(voice.key) + voice.glide + voice.slide[0] + self.tuning;
                 if voice.tick == 0 {
                     let song = (block.lfo_mode == TMP_SYNC && context.playing).then(|| {
                         let beat = context.start_beat + frame as f64 * beats_per_frame;
@@ -907,6 +910,10 @@ impl Instrument for DwSampler {
     }
 
     /// Slides add to every voice's pitch, velocity and note pan.
+    fn set_tuning(&mut self, semitones: f32) {
+        self.tuning = semitones;
+    }
+
     fn set_slide(&mut self, pitch: f32, pan: f32, velocity: f32) {
         let finite = |value: f32| if value.is_finite() { value } else { 0.0 };
         let p = finite(pitch);

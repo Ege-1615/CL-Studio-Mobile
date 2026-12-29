@@ -1,11 +1,13 @@
 //! The app's side: a [`Bridge`] is a running `wl-bridge` process, a [`Remote`] library a plugin file in it, and each of
 //! its instances an `os_host::Plugin` as any other.
 
+use std::collections::VecDeque;
 use std::ffi::c_void;
-use std::io;
+use std::io::{self, Read};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Child;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -20,6 +22,19 @@ const START: Duration = Duration::from_secs(240);
 const ANSWER: Duration = Duration::from_secs(60);
 /// A block that takes longer than this never comes.
 const BLOCK: Duration = Duration::from_secs(10);
+/// The frames the process plays at a time, whatever stretches the app asks for, and how far the sound it gives back lies
+/// behind: while a stretch sounds here, the next ones are played there, so nobody waits for the other.
+const CHUNK: usize = 256;
+pub const DELAY: usize = 3 * CHUNK;
+
+/// How long the sound waits for a plugin that is late before it goes on without it, in microseconds.
+static PATIENCE: AtomicU64 = AtomicU64::new(6_000);
+
+/// Sets how long the sound may wait for a late plugin: longer where it is played ahead of the output.
+pub fn set_patience(wait: Duration) {
+    PATIENCE.store(wait.as_micros() as u64, Ordering::Relaxed);
+}
+
 /// What [`Plugin::stopped`] says once the process is gone.
 const GONE: u32 = 0xE057_1CED;
 
@@ -241,6 +256,9 @@ impl Library for Remote {
             transport: None,
             events: Out(Vec::new()),
             count: 0,
+            filled: 0,
+            input: std::array::from_fn(|_| vec![0.0; CHUNK]),
+            offline: false,
             active: false,
             voices: 0,
             stopped: None,
@@ -248,12 +266,26 @@ impl Library for Remote {
                 stream,
                 out: Out::default(),
                 answer: In::default(),
-                within: ANSWER,
+                inbox: Vec::new(),
                 gone: false,
+                waiting: 0,
+                owed: 0,
+                ready: std::array::from_fn(|_| VecDeque::from(vec![0.0; DELAY])),
+                scratch: vec![0.0; CHUNK],
+                report: Report::default(),
             }),
             _library: self,
         })))
     }
+}
+
+/// What the process said of a plugin with its last block.
+#[derive(Clone, Copy, Default)]
+struct Report {
+    active: bool,
+    voices: u32,
+    latency: u32,
+    stopped: u32,
 }
 
 /// An instance's connection.
@@ -261,19 +293,97 @@ struct Link {
     stream: TcpStream,
     out: Out,
     answer: In,
-    within: Duration,
+    /// The bytes that came and were not read as a frame yet.
+    inbox: Vec<u8>,
     gone: bool,
+    /// The blocks sent whose sound is not here yet.
+    waiting: u32,
+    /// The frames that went by in silence as their sound was late: it is dropped when it comes.
+    owed: usize,
+    /// The sound here and not played yet, left and right.
+    ready: [VecDeque<f32>; 2],
+    scratch: Vec<f32>,
+    report: Report,
 }
 
 impl Link {
-    /// Sends what is in `out`; with an answer expected, waits for it. `None` once the process is gone.
-    fn ask(&mut self, within: Duration) -> Option<&mut In> {
-        self.tell()?;
-        if self.within != within {
-            self.within = within;
-            let _ = self.stream.set_read_timeout(Some(within));
+    /// The next whole frame that came, waiting for it up to `within`; `false` when none did.
+    fn frame(&mut self, within: Duration) -> bool {
+        use std::os::fd::AsRawFd;
+        let end = Instant::now() + within;
+        let mut chunk = [0; 16 * 1024];
+        while !self.gone {
+            if self.answer.take_from(&mut self.inbox) {
+                return true;
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            let mut poll = libc::pollfd {
+                fd: self.stream.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            // Whole milliseconds, rounded up: the last wait is no busy one.
+            let wait = left.as_micros().div_ceil(1000).min(60_000) as libc::c_int;
+            // SAFETY: one descriptor that is open, for the length of the call.
+            let ready = unsafe { libc::poll(&mut poll, 1, wait) };
+            match ready {
+                0 if left.is_zero() => return false,
+                0 => continue,
+                1.. => {}
+                _ if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted => continue,
+                _ => {
+                    self.gone = true;
+                    return false;
+                }
+            }
+            match self.stream.read(&mut chunk) {
+                Ok(n) if n > 0 => self.inbox.extend(&chunk[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+                _ => self.gone = true,
+            }
         }
-        if self.answer.read(&mut self.stream).is_err() {
+        false
+    }
+
+    /// Takes in the sound of one block sent; `false` when it did not come within `within`.
+    fn receive(&mut self, within: Duration) -> bool {
+        if !self.frame(within) {
+            return false;
+        }
+        self.waiting -= 1;
+        let answer = &mut self.answer;
+        let flags = answer.u8();
+        self.report = Report {
+            active: flags & 2 != 0,
+            voices: answer.u32(),
+            latency: answer.u32(),
+            stopped: answer.u32(),
+        };
+        let late = self.owed.min(CHUNK);
+        self.owed -= late;
+        for ready in &mut self.ready {
+            match flags & 1 != 0 {
+                true => answer.samples(&mut self.scratch),
+                false => self.scratch.fill(0.0),
+            }
+            ready.extend(&self.scratch[late..]);
+        }
+        true
+    }
+
+    /// Sends what is in `out` and waits for its answer, after the sound still on its way. `None` once the process is
+    /// gone.
+    fn ask(&mut self, within: Duration) -> Option<&mut In> {
+        let out = std::mem::take(&mut self.out);
+        while self.waiting > 0 {
+            if !self.receive(within) {
+                self.gone = true;
+                return None;
+            }
+        }
+        self.out = out;
+        self.tell()?;
+        if !self.frame(within) {
             self.gone = true;
             return None;
         }
@@ -300,9 +410,14 @@ struct Instance {
     rate: u32,
     wanted: u32,
     transport: Option<TransportInfo>,
-    /// The events of the next block.
+    /// The events of the next block, the sound that goes into it (left, right and the sidechain's), and how much of it
+    /// went by.
     events: Out,
     count: u32,
+    filled: usize,
+    input: [Vec<f32>; 4],
+    /// A render, which waits for every plugin.
+    offline: bool,
     active: bool,
     voices: usize,
     stopped: Option<u32>,
@@ -314,7 +429,8 @@ impl Instance {
     fn event(&mut self, kind: u8, offset: u32, key: u32) -> &mut Out {
         self.count += 1;
         self.events.u8(kind);
-        self.events.u32(offset);
+        self.events
+            .u32((self.filled as u32 + offset).min(CHUNK as u32 - 1));
         self.events.u32(key);
         &mut self.events
     }
@@ -332,6 +448,26 @@ impl Instance {
         link.ask(ANSWER).map(read)
     }
 
+    /// Asks for what may change every param, and takes their values from the answer: whether it was done.
+    fn changed(&mut self, kind: u8, write: impl FnOnce(&mut Out)) -> bool {
+        let read = |answer: &mut In| {
+            let (on, latency) = (answer.u8() != 0, answer.u32());
+            let count = answer.u32().min(100_000);
+            let values: Vec<f64> = (0..count).map(|_| answer.f64()).collect();
+            (on, latency, values)
+        };
+        let Some((on, latency, values)) = self.ask(kind, write, read) else {
+            self.stopped = Some(GONE);
+            return false;
+        };
+        if values.len() == self.values.len() {
+            self.values = values;
+        }
+        self.latency = latency;
+        on
+    }
+
+    /// Plays `left` and `right` from the sound that is ready and hands on what goes in, a [`CHUNK`] at a time.
     fn play(
         &mut self,
         effect: bool,
@@ -344,17 +480,77 @@ impl Instance {
         if self.rate != rate || self.stopped.is_some() {
             return false;
         }
-        let sounds = |s: &[f32]| s.iter().any(|s| *s != 0.0);
-        let input = effect && (sounds(left) || sounds(right));
         let key = key.filter(|_| self.sidechain);
-        let Ok(mut link) = self.link.lock() else {
+        let patience = match self.offline {
+            true => BLOCK,
+            false => Duration::from_micros(PATIENCE.load(Ordering::Relaxed)),
+        };
+        let end = Instant::now() + patience;
+        let mut at = 0;
+        while at < left.len() {
+            let n = (left.len() - at).min(CHUNK - self.filled);
+            let (here, there) = (at..at + n, self.filled..self.filled + n);
+            let silence = |into: &mut [f32]| into.fill(0.0);
+            match effect {
+                true => {
+                    self.input[0][there.clone()].copy_from_slice(&left[here.clone()]);
+                    self.input[1][there.clone()].copy_from_slice(&right[here.clone()]);
+                }
+                false => (self.input[..2].iter_mut()).for_each(|i| silence(&mut i[there.clone()])),
+            }
+            match key {
+                Some((l, r)) => {
+                    self.input[2][there.clone()].copy_from_slice(&l[here.clone()]);
+                    self.input[3][there].copy_from_slice(&r[here.clone()]);
+                }
+                None => (self.input[2..].iter_mut()).for_each(|i| silence(&mut i[there.clone()])),
+            }
+            let Ok(link) = self.link.get_mut() else {
+                return false;
+            };
+            while link.ready[0].len() < n && link.waiting > 0 {
+                if !link.receive(end.saturating_duration_since(Instant::now())) {
+                    break;
+                }
+            }
+            if link.gone {
+                self.stopped = Some(GONE);
+                return false;
+            }
+            link.owed += n.saturating_sub(link.ready[0].len());
+            for (ready, out) in link.ready.iter_mut().zip([&mut *left, &mut *right]) {
+                for s in &mut out[here.clone()] {
+                    *s = ready.pop_front().unwrap_or(0.0);
+                }
+            }
+            let report = link.report;
+            (self.active, self.voices) = (report.active, report.voices as usize);
+            self.latency = report.latency;
+            self.stopped = Some(report.stopped).filter(|code| *code != 0);
+            self.filled += n;
+            at += n;
+            if self.filled == CHUNK {
+                self.filled = 0;
+                if !self.send(effect, key.is_some()) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    /// Sends the block that is full, with its events.
+    fn send(&mut self, effect: bool, key: bool) -> bool {
+        let sounds = |s: &[f32]| s.iter().any(|s| *s != 0.0);
+        let input = effect && (sounds(&self.input[0]) || sounds(&self.input[1]));
+        let Ok(link) = self.link.get_mut() else {
             return false;
         };
         let out = &mut link.out;
         out.restart(wire::PROCESS);
-        out.u32(rate);
-        out.u32(left.len() as u32);
-        let flags = [effect, input, key.is_some(), self.transport.is_some()];
+        out.u32(self.rate);
+        out.u32(CHUNK as u32);
+        let flags = [effect, input, key, self.transport.is_some()];
         out.u8((flags.iter().enumerate()).fold(0, |bits, (i, &on)| bits | u8::from(on) << i));
         if let Some(t) = self.transport.take() {
             out.u8(u8::from(t.playing));
@@ -371,29 +567,18 @@ impl Instance {
         self.events.0.clear();
         self.count = 0;
         if input {
-            out.samples(left);
-            out.samples(right);
+            out.samples(&self.input[0]);
+            out.samples(&self.input[1]);
         }
-        if let Some((l, r)) = key {
-            out.samples(l);
-            out.samples(r);
+        if key {
+            out.samples(&self.input[2]);
+            out.samples(&self.input[3]);
         }
-        let Some(answer) = link.ask(BLOCK) else {
+        if link.tell().is_none() {
             self.stopped = Some(GONE);
             return false;
-        };
-        let flags = answer.u8();
-        self.active = flags & 2 != 0;
-        self.voices = answer.u32() as usize;
-        self.latency = answer.u32();
-        self.stopped = Some(answer.u32()).filter(|code| *code != 0);
-        if flags & 1 != 0 {
-            answer.samples(left);
-            answer.samples(right);
-        } else {
-            left.fill(0.0);
-            right.fill(0.0);
         }
+        link.waiting += 1;
         true
     }
 
@@ -445,7 +630,10 @@ impl Instrument for Instance {
     }
 
     fn active(&self) -> bool {
-        self.active || self.count > 0
+        let busy = |link: &Link| {
+            link.waiting > 0 || (link.ready.iter()).any(|r| r.iter().any(|s| *s != 0.0))
+        };
+        self.active || self.count > 0 || self.link.lock().is_ok_and(|link| busy(&link))
     }
 
     fn voices(&self) -> usize {
@@ -462,7 +650,10 @@ impl Instrument for Instance {
     }
 
     fn transport(&mut self, info: &TransportInfo) {
-        self.transport = Some(*info);
+        // A block has one: where it starts.
+        if self.filled == 0 || self.transport.is_none() {
+            self.transport = Some(*info);
+        }
     }
 
     fn midi(&mut self, offset: u32, [a, b, c]: [u8; 3]) {
@@ -494,7 +685,7 @@ impl HostedEffect for Instance {
     }
 
     fn transport_fx(&mut self, info: &TransportInfo) {
-        self.transport = Some(*info);
+        Instrument::transport(self, info);
     }
 }
 
@@ -552,29 +743,31 @@ impl Plugin for Instance {
     }
 
     fn load_state(&mut self, data: &[u8]) -> bool {
-        let loaded = self.ask(
-            wire::LOAD,
-            |out| out.bytes(data),
+        self.changed(wire::LOAD, |out| out.bytes(data))
+    }
+
+    fn presets(&self) -> Vec<String> {
+        let names = self.ask(
+            wire::PRESETS,
+            |_| {},
             |answer| {
-                let (on, latency) = (answer.u8() != 0, answer.u32());
                 let count = answer.u32().min(100_000);
-                (on, latency, (0..count).map(|_| answer.f64()).collect())
+                (0..count).map(|_| answer.str()).collect()
             },
         );
-        let Some((on, latency, values)) = loaded else {
-            self.stopped = Some(GONE);
-            return false;
-        };
-        let values: Vec<f64> = values;
-        if values.len() == self.values.len() {
-            self.values = values;
-        }
-        self.latency = latency;
-        on
+        names.unwrap_or_default()
+    }
+
+    fn load_preset(&mut self, index: usize) -> bool {
+        self.changed(wire::PRESET, |out| out.u32(index as u32))
+    }
+
+    fn refresh(&mut self) {
+        self.changed(wire::VALUES, |_| {});
     }
 
     fn latency(&self) -> u32 {
-        self.latency
+        self.latency + DELAY as u32
     }
 
     fn sidechain(&self) -> bool {
@@ -586,6 +779,7 @@ impl Plugin for Instance {
     }
 
     fn set_offline(&mut self, offline: bool) {
+        self.offline = offline;
         if let Ok(mut link) = self.link.lock() {
             link.out.restart(wire::OFFLINE);
             link.out.u8(offline.into());

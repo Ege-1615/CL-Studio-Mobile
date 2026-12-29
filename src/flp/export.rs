@@ -87,6 +87,8 @@ struct FlChannel {
     insert: u16,
     /// Off: muted.
     enabled: bool,
+    /// Its sample is played backwards.
+    reverse: bool,
     /// The only keys it plays (a Layer's child), `lo..=hi`.
     zone: Option<(u8, u8)>,
 }
@@ -179,6 +181,7 @@ impl Out {
             root: C5,
             insert: self.insert(channel),
             enabled: true,
+            reverse: false,
             zone: None,
         };
         if matches!(
@@ -206,6 +209,7 @@ impl Out {
                 let n = self.add(FlChannel {
                     name,
                     sound: Sound::Sampler(file),
+                    reverse: slot.is_some_and(|s| s.file.reverse),
                     ..base.clone_levels()
                 });
                 self.map.push(((i, Some(pad)), n));
@@ -225,7 +229,7 @@ impl Out {
                     (Sound::Wrapper(super::wrapper::encode(None, plugin)), C5)
                 }
                 Some(m) if zones.len() > 1 => {
-                    let n = self.layer(&base, m, zones);
+                    let n = self.layer(&base, m, &zones);
                     self.map.push(((i, None), n));
                     return self.clips(i, channel);
                 }
@@ -255,6 +259,8 @@ impl Out {
                 None => (Sound::Sampler(None), C5),
             };
             let n = self.add(FlChannel {
+                // A note sampled has it in it.
+                reverse: !zones.is_empty() && module.is_some_and(reversed),
                 sound: sound.0,
                 root: sound.1,
                 ..base
@@ -270,7 +276,7 @@ impl Out {
         &mut self,
         base: &FlChannel,
         module: &ModuleInstance,
-        zones: Vec<(Zone, Arc<SampleData>)>,
+        zones: &[(Zone, Arc<SampleData>)],
     ) -> u16 {
         let layer = self.add(FlChannel {
             sound: Sound::Layer(Vec::new()),
@@ -286,11 +292,12 @@ impl Out {
                 base.name,
                 crate::ui::keyboard::key_name(root, true, false)
             );
-            let file = self.sample(&name, Some(&data));
+            let file = self.sample(&name, Some(data));
             children.push(self.add(FlChannel {
                 name,
                 sound: Sound::Sampler(file),
                 root,
+                reverse: reversed(module),
                 zone: Some((fl_key(zone.key_low, module), fl_key(zone.key_high, module))),
                 ..base.clone_levels()
             }));
@@ -393,6 +400,7 @@ impl Out {
                 root: C5,
                 insert: 0,
                 enabled: true,
+                reverse: false,
                 zone: None,
             });
             let track = self.tracks.len() as u32 + 1;
@@ -414,7 +422,7 @@ impl Out {
     fn audio(&mut self, channel: &Channel, cache: &SampleCache, base: FlChannel) {
         let tempo = self.tempo;
         let ms = |beats: f64| (beats * 60_000.0 / tempo) as f32;
-        let mut made: Vec<(Option<crate::flm::chunk::ContentPath>, u16)> = Vec::new();
+        let mut made: Vec<((Option<crate::flm::chunk::ContentPath>, bool), u16)> = Vec::new();
         let track = self.tracks.len() as u32 + 1;
         let mut used = false;
         for clip in channel
@@ -426,7 +434,7 @@ impl Out {
             let Some(slot) = clip.file.sample.as_deref() else {
                 continue;
             };
-            let key = slot.file.path.clone();
+            let key = (slot.file.path.clone(), slot.file.reverse);
             let n = match made.iter().find(|(k, _)| *k == key) {
                 Some(&(_, n)) => n,
                 None => {
@@ -438,6 +446,7 @@ impl Out {
                     let n = self.add(FlChannel {
                         name,
                         sound: Sound::Audio(file),
+                        reverse: key.1,
                         ..base.clone_levels()
                     });
                     made.push((key, n));
@@ -562,6 +571,10 @@ impl Out {
     /// The whole file, in FL's order: project info, the patterns' notes, the channels (the patterns' names after the
     /// first), the arrangement and its tracks, the mixer.
     fn file(&self, song: &Song) -> Vec<u8> {
+        let pitch = (song.channels.first()).map_or(0.0, |master| {
+            100.0 * crate::song::master_semitones(master.params.pitch_bend())
+        });
+        let pitch = pitch.round();
         let mut ev = vec![
             Event::new(id::VERSION, Value::var(format!("{VERSION}\0").into_bytes())),
             Event::new(id::BUILD, Value::U32(BUILD)),
@@ -571,6 +584,7 @@ impl Out {
                 id::TEMPO,
                 Value::U32((song.tempo_bpm * 1000.0).round() as u32),
             ),
+            Event::new(id::MAIN_PITCH, Value::U16(pitch as i16 as u16)),
             Event::new(
                 id::TIME_NUM,
                 Value::U8(song.time_sig.bar_beats().min(255) as u8),
@@ -660,9 +674,15 @@ impl FlChannel {
             root: C5,
             insert: self.insert,
             enabled: self.enabled,
+            reverse: false,
             zone: None,
         }
     }
+}
+
+/// A DW Sampler playing backwards.
+fn reversed(m: &ModuleInstance) -> bool {
+    m.type_id == 1 && m.params.get(8).is_some_and(|&v| v != 0.0)
 }
 
 fn is_instrument(m: &ModuleInstance) -> bool {
@@ -959,6 +979,9 @@ fn channel_events(n: u16, ch: &FlChannel) -> Vec<Event> {
     b.push(Event::new(id::CH_LOCKED, Value::U8(0)));
     if let Sound::Sampler(Some(file)) | Sound::Audio(Some(file)) = &ch.sound {
         b.push(Event::new(id::SAMPLE_PATH, Value::var(utf16(file))));
+    }
+    if ch.reverse {
+        b.push(Event::new(id::CH_FX_FLAGS, Value::U16(2)));
     }
     if ch.root != C5 {
         b.push(Event::new(id::CH_ROOT, Value::U32(u32::from(ch.root))));

@@ -193,6 +193,8 @@ pub struct SuperSaw {
     tick_pos: usize,
     /// Channel Pitch Bend and mod wheel (CC #1), normalized.
     bend: f32,
+    /// The song's master pitch, semitones.
+    tuning: f32,
     wheel: f32,
     tempo_bpm: f32,
     /// The song position; it follows the transport while it plays and runs free otherwise.
@@ -227,6 +229,7 @@ impl SuperSaw {
             last_note: None,
             tick_pos: 0,
             bend: 0.5,
+            tuning: 0.0,
             wheel: 0.0,
             tempo_bpm: 120.0,
             song_beat: 0.0,
@@ -304,7 +307,7 @@ impl SuperSaw {
             lfo_step: f64::from(lfo_hz) * TICK as f64 / f64::from(rate),
             lfo_sync_phase: (self.song_beat / f64::from(lfo_beats)).rem_euclid(1.0),
             lfo_fade_step: swing_step(envelope_time(p[LFO_FADE]), tick_rate),
-            tune: transpose_steps(p[TRANSPOSE]) + w * bend_range,
+            tune: transpose_steps(p[TRANSPOSE]) + w * bend_range + self.tuning,
             drive,
             drive_norm: if drive > 0.0 { 1.0 / drive.tanh() } else { 1.0 },
             gain: 10f32.powf(0.9 * p[GAIN] - 0.9),
@@ -628,6 +631,10 @@ impl Instrument for SuperSaw {
     }
 
     /// Slides add to every voice's pitch, velocity and pan from the next control tick.
+    fn set_tuning(&mut self, semitones: f32) {
+        self.tuning = semitones;
+    }
+
     fn set_slide(&mut self, pitch: f32, pan: f32, velocity: f32) {
         let finite = |value: f32| if value.is_finite() { value } else { 0.0 };
         let p = finite(pitch);

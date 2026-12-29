@@ -87,7 +87,7 @@ jobs:
           cat > run.sh <<'X'
           #!/bin/sh
           # run.sh <jail> <folder>
-          export WL_RUNTIME=$2/rt WINEPREFIX=$2/rt/prefix HOME=$2/rt USER=phone WINEDEBUG=${WINEDEBUG:--all} BOX64_NOBANNER=1 BOX64_LOG=${BOX64_LOG:-0} BOX64_LD_LIBRARY_PATH=$2/rt/x64lib GLIBC_TUNABLES=glibc.pthread.rseq=0
+          export WL_RUNTIME=$2/rt WINEPREFIX=$2/rt/prefix HOME=$2/rt USER=phone WINEDEBUG=${WINEDEBUG:--all} BOX64_NOBANNER=1 BOX64_LOG=${BOX64_LOG:-0} BOX64_DYNAREC_STRONGMEM=${SM:-1} BOX64_DYNAREC_FASTROUND=0 BOX64_DYNAREC_FASTNAN=0 BOX64_LD_LIBRARY_PATH=$2/rt/x64lib GLIBC_TUNABLES=glibc.pthread.rseq=0
           exec $1 $2/libwlloader.so --library-path $2/rt/lib:$2/plib $2/probe $2/s -- $2/launcher $2/rt/wine/bin/wine $2/rt/wl-bridge.exe
           X
           sed -i 's/^          //' run.sh

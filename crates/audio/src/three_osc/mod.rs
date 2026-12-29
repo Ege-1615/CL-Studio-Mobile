@@ -466,6 +466,8 @@ pub struct ThreeOsc {
     params: Params,
     /// Pitch Bend, semitones.
     wheel: f32,
+    /// The song\'s master pitch, semitones.
+    tuning: f32,
     /// Samples left before the next control tick.
     until_tick: u32,
     ticks: u64,
@@ -506,6 +508,7 @@ impl ThreeOsc {
             fs: sample_rate,
             params: DEFAULTS,
             wheel: 0.0,
+            tuning: 0.0,
             until_tick: 0,
             ticks: 0,
             samples: 0,
@@ -594,7 +597,7 @@ impl ThreeOsc {
         let ctl = Ctl {
             p: params,
             fs: self.fs,
-            wheel: self.wheel,
+            wheel: self.wheel + self.tuning,
             n: n as f32,
             samples: self.samples,
         };
@@ -693,6 +696,10 @@ impl Instrument for ThreeOsc {
             // w = 4v − 2 semitones.
             self.wheel = 4.0 * value - 2.0;
         }
+    }
+
+    fn set_tuning(&mut self, semitones: f32) {
+        self.tuning = semitones;
     }
 
     /// Slides add to every voice's pitch, velocity and note pan from its next control tick, also to the voices

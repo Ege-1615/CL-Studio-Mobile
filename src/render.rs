@@ -440,15 +440,23 @@ struct Pass {
 
 impl Pass {
     fn new(
-        engine: SongAudioEngine,
+        mut engine: SongAudioEngine,
         range: usize,
         tail: usize,
         end: usize,
         spec: &RenderSpec,
     ) -> Self {
+        // What the plugins' latency puts before the song's first sound.
+        let mut block = vec![0.0; 2 * BLOCK];
+        let mut early = engine.latency();
+        while early > 0 {
+            let frames = early.min(BLOCK);
+            engine.render(&mut block[..2 * frames], 2);
+            early -= frames;
+        }
         Self {
             engine,
-            block: vec![0.0; 2 * BLOCK],
+            block,
             done: 0,
             range,
             tail,

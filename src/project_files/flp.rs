@@ -49,6 +49,7 @@ pub(super) struct Missing {
     /// Its file name, which `Locate samples…` looks for.
     name: String,
     root: u8,
+    reverse: bool,
     /// Where the project's samples are kept.
     dir: PathBuf,
 }
@@ -91,7 +92,7 @@ impl ProjectFiles {
                     sample.channel,
                     &shorthand,
                     &kept,
-                    sample.root,
+                    (sample.root, sample.reverse),
                     self,
                 ),
                 None => missing.push(self.stand_in(&mut song, sample, dir.clone())),
@@ -179,6 +180,7 @@ impl ProjectFiles {
         self.name_module(module, &kept);
         // Pitch 0: the zones' roots are FL's.
         module.params[3] = 24.5 / 48.0;
+        module.params[8] = f32::from(u8::from(split.iter().all(|s| s.reverse)));
         load_dw_program(module, &reader(self));
         lines
     }
@@ -202,6 +204,7 @@ impl ProjectFiles {
                 channel: id,
                 name: file_name(&sample.path).to_owned(),
                 root: sample.root,
+                reverse: sample.reverse,
                 dir,
             });
         }
@@ -554,7 +557,7 @@ impl ProjectFiles {
                 file.and_then(|(_, data)| self.keep_sample(&missing.dir, &missing.name, data));
             match (index, kept) {
                 (Some(i), Some((shorthand, path))) => {
-                    load_sample(song, i, &shorthand, &path, missing.root, self);
+                    load_sample(song, i, &shorthand, &path, (missing.root, missing.reverse), self);
                     loaded += 1;
                 }
                 (Some(_), None) => self.missing.push(missing),
@@ -631,7 +634,7 @@ pub(super) fn load_sample(
     index: usize,
     shorthand: &ContentPath,
     path: &Path,
-    root: u8,
+    (root, reverse): (u8, bool),
     files: &ProjectFiles,
 ) {
     let channel = &mut song.channels[index];
@@ -647,6 +650,7 @@ pub(super) fn load_sample(
             ..SamplerSlot::default()
         };
         slot.file.path = Some(shorthand.clone());
+        slot.file.reverse = reverse;
         slot
     };
     if channel.kind == ChannelKind::AudioClip {
@@ -683,6 +687,7 @@ pub(super) fn load_sample(
     let shift = (i32::from(dwp::USER_SAMPLE_ROOT) - i32::from(root)).clamp(-24, 24);
     module.params[3] = ((shift + 24) as f32 + 0.5) / 48.0;
     module.params[2] = ONE_SHOT_RELEASE;
+    module.params[8] = f32::from(u8::from(reverse));
     load_dw_program(module, &reader(files));
 }
 
@@ -1066,7 +1071,7 @@ mod tests {
                 r"Kick: missing sample ...\Kicks\FPC_Kick_01.wav, plays Wood Mallet",
                 "Serum: Serum replaced by Neon Ribbon",
                 "Serum: Fruity Limiter as WL Limiter at its default settings",
-                "Serum: Gross Beat dropped",
+                "Serum: Gross Beat as WL Beat Bender, its settings can't be read",
             ]
         );
         assert_eq!(files.missing_names(), ["FPC_Kick_01.wav"]);

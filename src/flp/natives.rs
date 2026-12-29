@@ -7,6 +7,12 @@ use crate::params::{ParamSpec, module_spec};
 use crate::song::plugin::PluginRef;
 use honeydew_audio::lemon;
 use lemon_small_fx::Spec;
+use wl_stock::fx::{
+    amp_rack, auto_pan, band_delay, band_splitter, bass_lifter, crusher, deep_flanger,
+    frequency_shifter, multi_filter, pitch_shifter, red_drive, shaper, utility, xy_effects,
+};
+use wl_stock::pattern::beat_bender;
+use wl_stock::synth::{additive, analog, drum_synth, fm, string};
 
 /// What a mixer slot's plugin becomes.
 #[derive(Clone, Debug, PartialEq)]
@@ -15,6 +21,8 @@ pub enum Slot {
     Plugin(Box<PluginRef>),
     /// Module `.0` with these params (by index) over its defaults.
     Module(u16, Vec<(usize, f32)>),
+    /// A WL Studio Plugin that stands in for it at settings of its own: ours is like it, but its settings are not read.
+    Like(Box<PluginRef>),
     /// Module `.0`, switched off: ours is like it, but its settings are not read.
     Off(u16),
     /// It makes no sound of its own (a meter, a notepad, a controller) or none that is missed.
@@ -119,6 +127,93 @@ fn small(id: &str, spec: &Spec, state: &[u8]) -> Option<Slot> {
 }
 
 const EQ: &str = "org.openstudio.open-parametric-eq-2";
+
+/// One of WL Studio's own plugins ([`wl_stock`]) in `state`.
+fn stock<K: wl_stock::StockKind>(state: Vec<u8>) -> Option<Box<PluginRef>> {
+    builtin(K::CLAP_ID, state)
+}
+
+/// Effector's effect, X and Y, the LFO's way to each and the mix: floats 67 on of its state.
+fn effector(state: &[u8]) -> Option<Vec<u8>> {
+    let float = |k: usize| {
+        let at = state.get(4 * k..4 * k + 4)?;
+        let v = f32::from_le_bytes(at.try_into().ok()?);
+        (0.0..=1.0).contains(&v).then_some(v)
+    };
+    let thousand = |k| Some((float(k)? * 1000.0).round() as i32);
+    let around = |k| Some((float(k)? * 200.0).round() as i32 - 100);
+    Some(xy_effects::state(&[
+        ("effect", (float(67)? * 11.0).round() as i32),
+        ("x", thousand(70)?),
+        ("y", thousand(71)?),
+        ("x_mod", around(74)?),
+        ("y_mod", around(75)?),
+        ("wet", (float(77)? * 100.0).round() as i32),
+    ]))
+}
+
+/// The FL Studio plugins our built-in plugin or module called `name` stands in for: what a search for one of them by its
+/// name finds.
+pub fn stands_in_for(name: &str) -> &'static str {
+    match name {
+        "Trio" => "3x osc",
+        "Citrus" => "sytrus",
+        "Drum Sampler" => "fpc",
+        "WL Slicer" => "fruity slicer slicex",
+        "Press" => "maximus",
+        "Pulp Filter" => "fruity love philter",
+        "Transient Processor" => "transient processor transmitter",
+        "Vocoder" => "fruity vocoder vocodex",
+        "WL Chorus" => "fruity chorus hyper chorus vintage chorus",
+        "WL Phaser" => "fruity phaser vintage phaser",
+        "Fast Distortion" => "fruity fast dist",
+        "WL Beat Bender" => "gross beat scratcher transporter",
+        "WL Red Drive" => "fruity blood overdrive",
+        "WL Shaper" => "fruity waveshaper",
+        "WL Auto Pan" => "fruity panomatic",
+        "WL Deep Flanger" => "fruity flangus",
+        "WL Crusher" => "fruity squeeze",
+        "WL Multi Filter" => "fruity free filter fruity fast lp",
+        "WL Pitch Shifter" => "pitcher",
+        "WL Band Splitter" => "frequency splitter",
+        "WL Bass Lifter" => "low lifter fruity bass boost",
+        "WL Band Delay" => "multiband delay fruity delay bank",
+        "WL XY Effects" => "effector",
+        "WL Amp Rack" => "hardcore distructor",
+        "WL Utility" => "fruity center fruity phase inverter fruity mute 2",
+        "WL Analog" => "simsynth poizone sawer kepler exo autogun minisynth",
+        "WL FM" => "fruity dx10 toxic biohazard",
+        "WL String" => "plucked! boobass sakura fl slayer",
+        "WL Additive" => "harmless harmor morphine ogun",
+        "WL Drum Synth" => "fruit kick bassdrum drumaxx drumpad fruity drumsynth live",
+        "DirectWave Sampler" | "DW Sampler" => "directwave",
+        "SoundFont Player" => "sflt fruity soundfont player",
+        _ => "",
+    }
+}
+
+/// The param (our module's index) that param `p` of FL's effect `name` is, and what 0 and 1 of FL's are on it; `None`
+/// where ours has none like it.
+pub fn driven(name: &str, p: u16) -> Option<(usize, f64, f64)> {
+    let lower = name.trim().to_lowercase();
+    let name = lower.strip_prefix("fruity ").unwrap_or(&lower);
+    let same = Some((usize::from(p) + 1, 0.0, 1.0));
+    match name {
+        // Their 36 slots are the last half of ours.
+        "gross beat" if p < 2 => Some((usize::from(p) + 1, 36.0 / 71.0, 1.0)),
+        "gross beat" if p < 8 => same,
+        "balance" | "chorus" | "fast dist" | "filter" | "flanger" | "phaser" | "soft clipper"
+        | "stereo enhancer" | "stereo shaper" | "transient processor" | "vocoder"
+        | "parametric eq 2" | "parametric eq" | "delay 3" | "maximus" | "love philter"
+        | "reeverb 2" | "limiter" | "blood overdrive" | "waveshaper" | "panomatic" | "flangus" => {
+            same
+        }
+        // Its frequency; and the pitch.
+        "free filter" if p == 1 => same,
+        "pitch shifter" if p == 0 => same,
+        _ => None,
+    }
+}
 
 /// Parametric EQ 2's state with these stored fields over a new one's.
 fn eq(fields: impl IntoIterator<Item = (usize, i32)>) -> Option<Slot> {
@@ -252,22 +347,89 @@ pub fn effect(name: &str, state: &[u8], bpm: f64) -> Option<Slot> {
         "multiband compressor" => Some(Slot::Module(36, Vec::new())),
         "equo" => Some(Slot::Module(7, Vec::new())),
         "emphasis" | "emphasis limiter" => Some(Slot::Module(28, Vec::new())),
-        "flangus" => Some(Slot::Module(13, vec![(10, 0.5)])),
+        "gross beat" => {
+            let read = wl_stock::pattern::from_project(state);
+            Some(match read {
+                Some(state) => Slot::Plugin(stock::<beat_bender::Kind>(state)?),
+                None => Slot::Like(stock::<beat_bender::Kind>(beat_bender::state(&[]))?),
+            })
+        }
+        "blood overdrive" => {
+            let state = match (old.as_deref(), state.len()) {
+                // The band, the color, the drive, its switch, the filter and the gain, each 0 to 1.
+                (Some([a, b, c, d, e, f, ..]), _) => {
+                    let v = |x: &f32| (x * 10_000.0).round() as i32;
+                    red_drive::state(&[
+                        ("pre_band", v(a)),
+                        ("color", v(b)),
+                        ("pre_amp", v(c)),
+                        ("boost", i32::from(*d >= 0.5)),
+                        ("post_filter", v(e)),
+                        ("post_gain", v(f)),
+                    ])
+                }
+                (None, 28..) => red_drive::state_from_fl(state),
+                _ => return Some(Slot::Like(stock::<red_drive::Kind>(red_drive::state(&[]))?)),
+            };
+            Some(Slot::Plugin(stock::<red_drive::Kind>(state)?))
+        }
+        "waveshaper" if state.len() >= 60 => {
+            Some(Slot::Plugin(stock::<shaper::Kind>(shaper::state_from_fl(state))?))
+        }
+        "waveshaper" => Some(Slot::Like(stock::<shaper::Kind>(shaper::state(&[]))?)),
+        "panomatic" if state.len() >= 24 => {
+            Some(Slot::Plugin(stock::<auto_pan::Kind>(auto_pan::state_from_fl(state))?))
+        }
+        "panomatic" => Some(Slot::Like(stock::<auto_pan::Kind>(auto_pan::state(&[
+            ("amount", 0),
+        ]))?)),
+        "flangus" if state.len() >= 32 => Some(Slot::Plugin(stock::<deep_flanger::Kind>(
+            deep_flanger::state_from_fl(state),
+        )?)),
+        "flangus" => Some(Slot::Like(stock::<deep_flanger::Kind>(deep_flanger::state(&[]))?)),
+        "effector" => Some(match effector(state) {
+            Some(state) => Slot::Plugin(stock::<xy_effects::Kind>(state)?),
+            None => Slot::Like(stock::<xy_effects::Kind>(xy_effects::state(&[("wet", 0)]))?),
+        }),
+        // Its pitch in cents comes first.
+        "pitch shifter" if state.len() >= 8 && int(state, 0) == 7 => {
+            let pitch = [("pitch", int(state, 1))];
+            Some(Slot::Plugin(stock::<pitch_shifter::Kind>(pitch_shifter::state(&pitch))?))
+        }
+        // The others start where they change little or nothing.
+        "pitch shifter" | "pitcher" => {
+            Some(Slot::Like(stock::<pitch_shifter::Kind>(pitch_shifter::state(&[]))?))
+        }
+        "squeeze" => Some(Slot::Like(stock::<crusher::Kind>(crusher::state(&[("bits", 160)]))?)),
+        "free filter" => {
+            Some(Slot::Like(stock::<multi_filter::Kind>(multi_filter::state(&[]))?))
+        }
+        "frequency shifter" => Some(Slot::Like(stock::<frequency_shifter::Kind>(
+            frequency_shifter::state(&[]),
+        )?)),
+        "frequency splitter" => {
+            Some(Slot::Like(stock::<band_splitter::Kind>(band_splitter::state(&[]))?))
+        }
+        "low lifter" => Some(Slot::Like(stock::<bass_lifter::Kind>(bass_lifter::state(&[]))?)),
+        "delay bank" | "multiband delay" => {
+            Some(Slot::Like(stock::<band_delay::Kind>(band_delay::state(&[]))?))
+        }
+        "hardcore" => Some(Slot::Like(stock::<amp_rack::Kind>(amp_rack::state(&[]))?)),
+        "distructor" => Some(Slot::Like(stock::<amp_rack::Kind>(amp_rack::state(&[
+            ("drive", 20),
+            ("cabinet", 0),
+            ("reverb", 0),
+        ]))?)),
+        "center" => Some(Slot::Plugin(stock::<utility::Kind>(utility::state(&[("center", 1)]))?)),
+        "phase inverter" | "mute 2" => {
+            Some(Slot::Like(stock::<utility::Kind>(utility::state(&[]))?))
+        }
         "hyper chorus" | "vintage chorus" => Some(Slot::Module(11, Vec::new())),
         "vintage phaser" => Some(Slot::Module(14, vec![(5, 0.5)])),
-        "blood overdrive" | "distructor" | "hardcore" => Some(Slot::Off(6)),
-        "waveshaper" => Some(Slot::Off(41)),
-        "squeeze" => Some(Slot::Off(1020)),
-        "free filter" => Some(Slot::Off(9)),
-        "delay bank" | "multiband delay" => Some(Slot::Off(18)),
-        "panomatic" => Some(Slot::Off(46)),
-        "frequency shifter" => Some(Slot::Off(1023)),
-        "pitcher" | "pitch shifter" => Some(Slot::Off(25)),
         "tuner" => Some(Slot::Module(24, Vec::new())),
         "send"
-        | "center"
-        | "phase inverter"
-        | "mute 2"
+        | "scratcher"
+        | "transporter"
         | "notebook"
         | "notebook 2"
         | "html notebook"
@@ -346,6 +508,121 @@ pub fn generator(name: &str, state: &[u8]) -> Option<Generator> {
                 bank: u16::try_from(int(state, 2)).unwrap_or(0),
                 patch: u16::try_from(int(state, 1) - 1).unwrap_or(0),
             }
+        }
+        // The SoundFont it plays; the patch, by the channel's name.
+        "sflt" => Generator::Font {
+            path: stored_path(state, &["sf2", "sf3", "sfz"])?,
+            bank: u16::MAX,
+            patch: 0,
+        },
+        "fruity slicer 2" => Generator::Loop {
+            path: stored_path(state, &AUDIO)?,
+            wav: None,
+        },
+        _ => return None,
+    })
+}
+
+/// The sample a channel of FL's Granulizer or Wave Traveller plays: ours plays it as a Sampler does.
+pub fn sample(name: &str, state: &[u8]) -> Option<String> {
+    let name = name.trim().to_lowercase();
+    let plays = ["fruity granulizer", "wave traveller", "beepmap"].contains(&name.as_str());
+    plays.then(|| stored_path(state, &AUDIO))?
+}
+
+/// The name of the preset a FLEX or FL Keys channel plays, which says how it sounds.
+pub fn preset(name: &str, state: &[u8]) -> Option<String> {
+    let at = match name.trim().to_lowercase().as_str() {
+        "flex" => 16,
+        "fl keys" => 4,
+        _ => return None,
+    };
+    let text = state.get(at..)?.split(|&b| b == 0).next()?;
+    let text = std::str::from_utf8(text).ok()?;
+    let printable = text.chars().all(|c| !c.is_control());
+    (printable && (2..64).contains(&text.len())).then(|| text.to_owned())
+}
+
+/// The sounds of WL Analog and WL Additive by a word of a channel's name: what a synthesizer whose settings are not
+/// read plays there. Attack, decay, sustain, release, cutoff (0 to 100), its envelope, and the stack.
+const VOICINGS: &[(&[&str], [i32; 7])] = &[
+    (&["sub", "808"], [3, 60, 90, 30, 35, 0, 1]),
+    (&["bass", "reese"], [3, 50, 75, 30, 50, 35, 2]),
+    (&["pad", "atmo", "ambient", "strings", "string", "choir"], [70, 60, 90, 70, 60, 0, 5]),
+    (&["pluck", "arp", "pizz", "harp", "guitar"], [2, 42, 0, 40, 55, 55, 3]),
+    (&["bell", "bells", "keys", "key", "piano", "rhodes", "mallet"], [2, 68, 0, 50, 70, 25, 1]),
+    (&["brass", "horn", "stab"], [20, 45, 60, 35, 60, 40, 3]),
+    (&["lead", "saw", "super", "hyper", "chord", "chords"], [3, 55, 85, 38, 85, 10, 5]),
+    (&["organ"], [5, 50, 100, 15, 75, 0, 1]),
+];
+
+/// WL Studio's instrument that stands in for FL's synthesizer `plugin` on a channel called `channel`, with what of its
+/// `state` is read, and whether that is all there is to it.
+pub fn synth(plugin: &str, channel: &str, state: &[u8]) -> Option<(Box<PluginRef>, bool)> {
+    let lower = channel.to_lowercase();
+    let words: Vec<&str> = (lower.split(|c: char| !c.is_alphanumeric())).collect();
+    let voicing = VOICINGS.iter().find(|(list, _)| words.iter().any(|w| list.contains(w)));
+    let [attack, decay, sustain, release, cutoff, env, stack] =
+        voicing.map_or([5, 55, 80, 40, 78, 15, 2], |v| v.1);
+    let shape = [
+        ("attack", attack),
+        ("decay", decay),
+        ("sustain", sustain),
+        ("release", release),
+        ("env", env),
+    ];
+    let on = |more: &[(&'static str, i32)]| [&shape[..], more].concat();
+    Some(match plugin.trim().to_lowercase().as_str() {
+        "simsynth" | "poizone" | "sawer" | "kepler" | "kepler exo" | "autogun" => {
+            let state = analog::state(&on(&[("cutoff", 10 * cutoff), ("stack", stack)]));
+            (stock::<analog::Kind>(state)?, false)
+        }
+        "harmless" | "harmor" | "morphine" | "ogun" => {
+            let state = additive::state(&on(&[("cutoff", cutoff)]));
+            (stock::<additive::Kind>(state)?, false)
+        }
+        // Fourteen settings of 0 to 65536 after the version, in the order of ours.
+        "fruity dx10" if state.len() >= 60 => {
+            (stock::<fm::Kind>(fm::state_from_fl(state))?, true)
+        }
+        "fruity dx10" | "toxic biohazard" => (stock::<fm::Kind>(fm::state(&[]))?, false),
+        // Bass, middle and treble, each around 32767.
+        "boobass" => {
+            let gain = |k: usize| match state.len() {
+                16.. => ((int(state, k) - 32_767) / 220).clamp(-150, 150),
+                _ => 0,
+            };
+            let state = string::state(&[
+                ("color", 30),
+                ("decay", 55),
+                ("position", 25),
+                ("second", 0),
+                ("bass", 40 + gain(1)),
+                ("middle", gain(2)),
+                ("treble", gain(3)),
+            ]);
+            (stock::<string::Kind>(state)?, false)
+        }
+        "plucked!" => (stock::<string::Kind>(string::state(&[]))?, false),
+        "sakura" => {
+            let state = string::state(&[("touch", 3), ("decay", 45), ("second", 50)]);
+            (stock::<string::Kind>(state)?, false)
+        }
+        "fl slayer" => {
+            let state = string::state(&[("touch", 1), ("color", 75), ("drive", 70), ("decay", 70)]);
+            (stock::<string::Kind>(state)?, false)
+        }
+        "fruit kick" | "bassdrum" => (stock::<drum_synth::Kind>(drum_synth::state(&[]))?, false),
+        "drumaxx" | "drumpad" | "fruity drumsynth live" => {
+            let is = |list: &[&str]| words.iter().any(|w| list.contains(w));
+            let hat = is(&["hat", "hats", "hihat", "hh", "ride", "crash", "cymbal", "shaker"]);
+            let snare = is(&["snare", "clap", "snr", "rim"]);
+            let state = drum_synth::state(match (hat, snare) {
+                (true, _) => &[("tone", 0), ("noise", 90), ("color", 90), ("noise_decay", 45)],
+                (_, true) => &[("low", 42), ("decay", 35), ("noise", 80), ("noise_decay", 55)],
+                _ => &[],
+            });
+            (stock::<drum_synth::Kind>(state)?, false)
         }
         _ => return None,
     })
@@ -448,10 +725,36 @@ mod tests {
             assert!((text(i) - want).abs() <= near, "{i}: {}", text(i));
         }
         assert!(set.contains(&(5, (5.8f64 / 40.0) as f32)) && set.contains(&(7, 0.0)));
-        assert_eq!(
-            effect("Fruity Blood Overdrive", &[], 120.0),
-            Some(Slot::Off(6))
-        );
+        // Ours stands in for each, with its settings where they are read.
+        for (name, state, want, whole) in [
+            ("Gross Beat", vec![], "WL Beat Bender", false),
+            ("Fruity Blood Overdrive", vec![], "WL Red Drive", false),
+            ("Fruity Blood Overdrive", ints(&[3, 4000, 5000, 2653, 0, 2500, 10_000, 0, 0]), "WL Red Drive", true),
+            ("Fruity PanOMatic", ints(&[121, 188, 1, 0, 60, 46_040]), "WL Auto Pan", true),
+            ("Fruity Flangus", ints(&[7, 428, 800, 11, 128, -128, 128, 128]), "WL Deep Flanger", true),
+            ("Pitch Shifter", ints(&[7, 1200, 0]), "WL Pitch Shifter", true),
+            ("Fruity Squeeze", vec![], "WL Crusher", false),
+            ("Hardcore", vec![], "WL Amp Rack", false),
+        ] {
+            let (plugin, read) = match effect(name, &state, 120.0) {
+                Some(Slot::Plugin(plugin)) => (plugin, true),
+                Some(Slot::Like(plugin)) => (plugin, false),
+                other => panic!("{name}: {other:?}"),
+            };
+            assert_eq!((plugin.name.as_str(), read), (want, whole), "{name}");
+        }
+        let mut floats = vec![0f32; 79];
+        for (k, v) in [(67, 6.0 / 11.0), (70, 0.676), (71, 0.468), (74, 0.5), (75, 0.75), (77, 1.0)] {
+            floats[k] = v;
+        }
+        let state: Vec<u8> = floats.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let want = xy_effects::state(&[("effect", 6), ("x", 676), ("y", 468), ("y_mod", 50), ("wet", 100)]);
+        assert_eq!(effector(&state), Some(want));
+        for plugin in ["SimSynth", "PoiZone", "Harmor", "Toxic Biohazard", "Sakura", "BassDrum"] {
+            assert!(synth(plugin, "Bass", &[]).is_some_and(|(_, whole)| !whole), "{plugin}");
+        }
+        assert!(synth("Fruity DX10", "", &ints(&[1; 23])).unwrap().1);
+        assert!(synth("Serum", "Bass", &[]).is_none());
         assert_eq!(effect("Wave Candy", &[], 120.0), Some(Slot::Silent));
         assert_eq!(effect("kHs Distortion", &[], 120.0), None);
         // An older project's, through the wrapper.

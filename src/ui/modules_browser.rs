@@ -299,7 +299,12 @@ pub enum Takes {
 /// orderings have no section rows.
 pub fn rows(query: &str, sort: ModuleOrdering, takes: Takes) -> Vec<Row> {
     let query = query.to_lowercase();
-    let hit = |e: &&Entry| e.fits(takes) && e.name().to_lowercase().contains(&query);
+    // An FL Studio plugin's name finds what stands in for it here.
+    let named = |e: &Entry| {
+        e.name().to_lowercase().contains(&query)
+            || (query.len() > 2 && crate::flp::natives::stands_in_for(e.name()).contains(&query))
+    };
+    let hit = |e: &&Entry| e.fits(takes) && named(e);
     let plugins = plugin_sections();
     let sections = sections();
     if sort != ModuleOrdering::Category {

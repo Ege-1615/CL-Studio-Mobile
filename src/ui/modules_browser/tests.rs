@@ -105,7 +105,12 @@ const SPEC: &[(&str, &[&str])] = &[
             "Drum Sampler",
             "Sampler",
             "Trio",
+            "WL Additive",
+            "WL Analog",
+            "WL Drum Synth",
+            "WL FM",
             "WL Slicer",
+            "WL String",
             "Balance",
             "Delay",
             "Fast Distortion",
@@ -120,10 +125,25 @@ const SPEC: &[(&str, &[&str])] = &[
             "Tesla",
             "Transient Processor",
             "Vocoder",
+            "WL Amp Rack",
+            "WL Auto Pan",
+            "WL Band Delay",
+            "WL Band Splitter",
+            "WL Bass Lifter",
+            "WL Beat Bender",
             "WL Chorus",
+            "WL Crusher",
+            "WL Deep Flanger",
             "WL Filter",
             "WL Flanger",
+            "WL Frequency Shifter",
+            "WL Multi Filter",
             "WL Phaser",
+            "WL Pitch Shifter",
+            "WL Red Drive",
+            "WL Shaper",
+            "WL Utility",
+            "WL XY Effects",
         ],
     ),
 ];
@@ -242,7 +262,18 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
         let all = names(&super::rows("", sort, Takes::Instruments));
         let some = names(&super::rows("", sort, Takes::Effects));
         let synths = SYNTH_IDS.map(|(name, _)| name);
-        let lemon = ["Trio", "Sampler", "Citrus", "Drum Sampler", "WL Slicer"];
+        let lemon = [
+            "Trio",
+            "Sampler",
+            "Citrus",
+            "Drum Sampler",
+            "WL Slicer",
+            "WL Additive",
+            "WL Analog",
+            "WL Drum Synth",
+            "WL FM",
+            "WL String",
+        ];
         let notes = [
             "NOTE EFFECT",
             "Arpeggiator",
@@ -282,7 +313,8 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
             "Tape Delay",
             "Trance Delay",
             "WL STUDIO PLUGINS",
-            "Delay"
+            "Delay",
+            "WL Band Delay"
         ]
     );
     // Case is ignored, on both sides.
@@ -299,7 +331,8 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
             "FILTER",
             "Spacer",
             "WL STUDIO PLUGINS",
-            "Parametric EQ"
+            "Parametric EQ",
+            "WL Auto Pan"
         ],
         "the actions are entries too"
     );
@@ -312,7 +345,8 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
             "Graphic EQ",
             "Tuned EQ",
             "WL STUDIO PLUGINS",
-            "Parametric EQ"
+            "Parametric EQ",
+            "WL Frequency Shifter"
         ]
     );
     assert_eq!(
@@ -330,6 +364,7 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
             "WL STUDIO PLUGINS",
             "Citrus",
             "Trio",
+            "WL String",
             "Formula Controller",
             "Parametric EQ",
             "Peak Controller",
@@ -923,7 +958,12 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Drum Sampler",
             "Sampler",
             "Trio",
+            "WL Additive",
+            "WL Analog",
+            "WL Drum Synth",
+            "WL FM",
             "WL Slicer",
+            "WL String",
             // Effects: 3 … 46, then the note effects 47 … 51.
             "Equalizer",
             "MultiFX",
@@ -990,10 +1030,25 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Tesla",
             "Transient Processor",
             "Vocoder",
+            "WL Amp Rack",
+            "WL Auto Pan",
+            "WL Band Delay",
+            "WL Band Splitter",
+            "WL Bass Lifter",
+            "WL Beat Bender",
             "WL Chorus",
+            "WL Crusher",
+            "WL Deep Flanger",
             "WL Filter",
             "WL Flanger",
+            "WL Frequency Shifter",
+            "WL Multi Filter",
             "WL Phaser",
+            "WL Pitch Shifter",
+            "WL Red Drive",
+            "WL Shaper",
+            "WL Utility",
+            "WL XY Effects",
         ]
     );
     // The search filters it, in the same order.
@@ -1003,7 +1058,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             ModuleOrdering::TopLevel,
             Takes::Instruments
         )),
-        ["Trance Delay", "Tape Delay", "Delay"]
+        ["Trance Delay", "Tape Delay", "Delay", "WL Band Delay"]
     );
 }
 
@@ -1083,10 +1138,10 @@ fn dragging_scrolls_to_the_end_of_the_list_and_no_further() {
     // The drags pick nothing, and the last row now sits at the bottom of the list.
     assert_eq!(rig.action, None);
     assert!(!rig.shows("Paste"));
-    let at = rig.text_at("WL Phaser");
+    let at = rig.text_at("WL XY Effects");
     assert_eq!(at.y, list.bottom() - 24.0);
-    let phaser = "clap:org.openstudio.lemon-phaser";
-    assert_eq!(rig.click(at), Some(BrowserAction::Plugin(phaser)));
+    let last = "clap:org.wlstudio.xy-effects";
+    assert_eq!(rig.click(at), Some(BrowserAction::Plugin(last)));
 }
 
 #[test]
@@ -1108,7 +1163,7 @@ fn the_wheel_scrolls_the_list_only_over_it() {
     assert_eq!(rig.text_at("3x Osc").y, first);
     // And at the end.
     rig.wheel(pos2(200.0, 400.0), -5000.0);
-    assert_eq!(rig.text_at("WL Phaser").y, list.bottom() - 24.0);
+    assert_eq!(rig.text_at("WL XY Effects").y, list.bottom() - 24.0);
 }
 
 #[test]
@@ -1118,10 +1173,10 @@ fn a_narrower_query_clamps_the_scroll_to_the_shorter_list() {
         let mut rig = Rig::new();
         let search = rig.layout().button(0);
         rig.click(search);
-        for _ in 0..12 {
+        for _ in 0..20 {
             rig.drag(pos2(200.0, 480.0), pos2(200.0, 120.0));
         }
-        assert!(rig.shows("Tesla"));
+        assert!(rig.shows("WL XY Effects"));
         rig
     };
 

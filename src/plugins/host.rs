@@ -619,7 +619,10 @@ impl Host {
         let shared = self.shared(&desc.uid(), &values);
         if let Ok(mut p) = plugin.lock() {
             for (i, id) in ids.iter().enumerate() {
-                if let Some(&v) = saved.get(id).filter(|&&v| v != values[i]) {
+                // The state has the values already, but for their rounding: a plugin whose first param picks its preset
+                // would load that again, over the settings the state holds.
+                let differs = |v: &&f32| (**v - values[i]).abs() > 1e-4;
+                if let Some(&v) = saved.get(id).filter(differs) {
                     p.set_param(*id, f64::from(v));
                     shared.known(i, v);
                 }
@@ -808,6 +811,17 @@ pub fn adopt_params(song: &mut Song) -> bool {
                 );
                 hosted.song_values = module.params.iter().skip(1).copied().collect();
                 changed = true;
+            }
+            // The tracks of an import's automation take the params' names once they are known.
+            if changed {
+                for i in 0..channel.lanes.len() {
+                    let lane = &channel.lanes[i];
+                    let Some(target) = lane.target.filter(|_| lane.label.is_empty()) else {
+                        continue;
+                    };
+                    let label = channel.automation_label(target).unwrap_or_default();
+                    channel.lanes[i].label = label;
+                }
             }
         }
         changed

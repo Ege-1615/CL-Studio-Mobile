@@ -58,10 +58,12 @@ impl SongAudioEngine {
             (self.frame, self.clicked_beat) = (self.frame % end, None);
         }
         (self.cover_replays, self.cover_events) = (old.cover_replays, old.cover_events);
+        self.tuning = old.tuning;
         let retime = (old.built_bpm != self.built_bpm).then_some(built);
         for channel in 0..self.instruments.len() {
             if let Some(from) = old.routing.index(self.routing.ids[channel]) {
                 self.adopt_channel(old, channel, from, retime);
+                self.align.adopt(channel, &mut old.align, from);
             }
         }
         self.apply_settings();

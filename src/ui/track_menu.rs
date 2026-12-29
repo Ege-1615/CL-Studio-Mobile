@@ -2,7 +2,7 @@
 //! channel and track items, column 1 the items of the channel's primary track kind. The app carries the items out
 //! (`app/tracks.rs`).
 
-use crate::song::{ChannelKind, LaneKind, Song};
+use crate::song::{ChannelKind, LaneKind, Song, SynthKind};
 use crate::ui::popup::PopupItem;
 
 /// The menu's items.
@@ -33,6 +33,8 @@ pub enum TrackOp {
     AddCcTrack,
     /// `Add Pitch Bend track`: an automation lane of the channel's Pitch Bend (#59).
     AddPitchTrack,
+    /// `Reverse sample` (WL Studio): the channel's DW Sampler plays its sample backwards, or forwards again.
+    ReverseSample,
     /// Disabled: resyncing the audio clips is not implemented.
     SyncAllSamples,
     /// `Hide track` / `Show track` (Honeydew's own): this track hidden ([`crate::song::Lane::hidden`]) or shown again.
@@ -51,7 +53,7 @@ pub enum TrackOp {
 ///   `Hide track`, `Show track` on a hidden track (which shows with Settings `Show hidden tracks`); Honeydew's
 ///   `Collapse`, `Expand` on a collapsed track (#83); `Collapse all` while a track of the song is not collapsed and
 ///   `Expand all` while one is (#100); then `Delete Channel` (not on the master), last (#68). The master's menu is
-///   items 1, 2, 5, `Hide track` and the collapse items.
+///   items 1, 2, 5, `Hide track` and the collapse items, and `Add Pitch track`, the song's pitch (WL Studio).
 /// - Column 1, generator channels only (not the master, not a send), by the primary track's kind: notes
 ///   `Import MIDI Tracks`, `Save as MIDI`, `Burn Notes to Track`, `Add Track`; audio `Add Track`, `Sync All Samples`; drums `Load Drumset`,
 ///   `Save Drumset`, `Add StepSeq Track`, `Add Notes Track`, `Save as MIDI`. `Sync All Samples` is disabled (see
@@ -101,6 +103,7 @@ pub fn track_menu(song: &Song, channel: usize, lane: usize) -> Vec<PopupItem<Tra
     ];
     let generator = !matches!(ch.kind, ChannelKind::Master | ChannelKind::EffectTrack);
     let kind_items: &[(TrackOp, &'static str, bool)] = match primary {
+        _ if master => &[(AddPitchTrack, "Add Pitch track", true)],
         _ if !generator => &[],
         LaneKind::Notes => &[
             (ImportMidi, "Import MIDI Tracks", true),
@@ -126,24 +129,29 @@ pub fn track_menu(song: &Song, channel: usize, lane: usize) -> Vec<PopupItem<Tra
         ],
         LaneKind::Automation => &[],
     };
+    let sampler = (ch.rack.modules.iter()).find(|m| m.type_id == SynthKind::DwSampler.type_id());
+    let reversed = sampler.is_some_and(|m| m.params.get(8).is_some_and(|&v| v != 0.0));
+    let reverse = (primary == LaneKind::Notes && sampler.is_some())
+        .then_some((ReverseSample, "Reverse sample", true));
     let column = |col: usize, items: Vec<(TrackOp, &'static str, bool)>| {
         items
             .into_iter()
             .enumerate()
             .map(move |(row, (op, label, enabled))| PopupItem {
                 disabled: !enabled,
+                dot: op == ReverseSample && reversed,
                 ..PopupItem::new(op, col, row, label)
             })
     };
     column(0, channel_items.into_iter().flatten().collect())
-        .chain(column(1, kind_items.to_vec()))
+        .chain(column(1, kind_items.iter().copied().chain(reverse).collect()))
         .collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::song::{AutomationTarget, SynthKind};
+    use crate::song::AutomationTarget;
 
     use TrackOp::*;
 
@@ -251,7 +259,13 @@ mod tests {
         assert_eq!(
             menu(&song, 0, 0),
             [
-                CHANNEL[0], CHANNEL[1], CHANNEL[4], CHANNEL[5], CHANNEL[6], CHANNEL[7]
+                CHANNEL[0],
+                CHANNEL[1],
+                CHANNEL[4],
+                CHANNEL[5],
+                CHANNEL[6],
+                CHANNEL[7],
+                (1, "Add Pitch track", true),
             ],
             "the master"
         );

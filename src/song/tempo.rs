@@ -31,6 +31,17 @@ pub fn tempo_value(bpm: f64) -> f32 {
     ((bpm - lo) / (hi - lo)).clamp(0.0, 1.0) as f32
 }
 
+/// The semitones the master's Pitch Bend plays value `v` at (WL Studio): the song's pitch, an octave each way, as FL
+/// Studio's main pitch.
+pub fn master_semitones(v: f32) -> f32 {
+    24.0 * v.clamp(0.0, 1.0) - 12.0
+}
+
+/// [`master_semitones`]'s inverse, clamped to its range.
+pub fn master_pitch_value(semitones: f32) -> f32 {
+    (semitones / 24.0 + 0.5).clamp(0.0, 1.0)
+}
+
 impl Song {
     /// Whether channel `channel` with automation target `target` moves the tempo: the master's [`TEMPO_TARGET`].
     pub fn is_tempo(&self, channel: usize, target: AutomationTarget) -> bool {

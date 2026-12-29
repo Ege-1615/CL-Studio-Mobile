@@ -168,6 +168,8 @@ pub mod op {
     pub const EVENTS: i32 = 0x19;
     pub const PARAM_AUTOMATABLE: i32 = 0x1A;
     /// Returns a [`category`].
+    /// WL Studio (vendored addition): program `index`'s name into `ptr`, 1 when there is one.
+    pub const PROGRAM_NAME_INDEXED: i32 = 0x1D;
     pub const CATEGORY: i32 = 0x23;
     pub const EFFECT_NAME: i32 = 0x2D;
     pub const VENDOR_NAME: i32 = 0x2F;

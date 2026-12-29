@@ -3,6 +3,7 @@
 //! them through a local connection ([`client`]): notes, params and sound go over it, a block at a time. The editors do
 //! not: the rack card's own controls set the params.
 
+#[cfg(unix)]
 pub mod client;
 pub mod files;
 #[cfg(any(windows, target_os = "linux"))]
