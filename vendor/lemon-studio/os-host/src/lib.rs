@@ -181,16 +181,25 @@ pub fn preset_names<P: Plugin + ?Sized>(plugin: &P, id: u32, steps: u32) -> Vec<
 
 /// WL Studio (vendored addition): the parameter of `plugin` that picks a preset, and its steps.
 pub fn preset_param<P: Plugin + ?Sized>(plugin: &P) -> Option<(u32, u32)> {
-    (0..plugin.param_count().min(512)).filter_map(|i| plugin.param_info(i)).find_map(|p| {
-        let name = p.name.to_lowercase();
-        let picks = name.split(|c: char| !c.is_alphanumeric()).any(|w| ["preset", "presets", "program", "patch"].contains(&w));
+    let params: Vec<_> = (0..plugin.param_count().min(512)).filter_map(|i| plugin.param_info(i)).collect();
+    let steps = |p: &ParamInfo| {
         // A plugin without steps may still count: its range says so.
         let whole = (p.max - p.min).round();
         let steps = match p.steps {
             0 if p.max - p.min == whole && (2.0..4096.0).contains(&whole) => whole as u32,
             n => n,
         };
-        (picks && !p.read_only && (2..4096).contains(&steps)).then_some((p.id, steps))
+        (!p.read_only && (2..4096).contains(&steps)).then_some((p.id, steps))
+    };
+    let called = |p: &&ParamInfo, words: &[&str]| {
+        let name = p.name.to_lowercase();
+        name.split(|c: char| !c.is_alphanumeric()).any(|w| words.contains(&w))
+    };
+    let by_name = params.iter().filter(|p| called(p, &["preset", "presets", "program", "patch"])).find_map(steps);
+    // A player of many instruments may call its list so: a long one, before everything else.
+    by_name.or_else(|| {
+        let first = params.iter().take(3).filter(|p| called(p, &["instrument", "sound", "voice", "articulation"]));
+        first.filter_map(steps).find(|&(_, steps)| steps >= 12)
     })
 }
 

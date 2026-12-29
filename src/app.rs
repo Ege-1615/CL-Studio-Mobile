@@ -2980,6 +2980,10 @@ impl HoneydewApp {
         // After every live key of the frame, and the channel the header picked.
         self.record_notes(jumped, tick);
         self.send_disarm();
+        // A plugin's preset picked in the browser, with its plugin (WL Studio).
+        actions.add = (self.pc.browser.add.take())
+            .map(AddChannelPick::Plugin)
+            .or(actions.add);
         if let Some(pick) = actions.add {
             match pick {
                 AddChannelPick::Kind(kind) => self.add_channel(kind, tick),

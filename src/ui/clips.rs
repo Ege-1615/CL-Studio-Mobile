@@ -3545,7 +3545,6 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
         (MoreOp::Unmute, "Unmute", any(&|c| c.muted)),
     ]
     .into_iter()
-    .chain(any(&|c| c.file.sample.is_some()).then_some((MoreOp::Reverse, "Reverse", true)))
     .chain(
         (one.and_then(|c| c.file.sample.as_deref()))
             .and_then(sample_cache::SampleKey::of_slot)
@@ -3560,6 +3559,7 @@ pub fn more_items(clips: &[&Clip], playhead: u64, combine: bool) -> Vec<PopupIte
                 ]
             }),
     )
+    .chain(any(&|c| c.file.sample.is_some()).then_some((MoreOp::Reverse, "Reverse", true)))
     .enumerate()
     .map(|(row, (op, label, enabled))| PopupItem {
         disabled: !enabled,

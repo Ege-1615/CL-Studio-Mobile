@@ -42,7 +42,7 @@ const LINE: points::Shape = points::Shape {
 };
 const TARGET: AutomationTarget = AutomationTarget {
     instance_id: 0,
-    param: 4,
+    param: 5,
 };
 
 fn p(tick: u32, value: u16) -> Point {

@@ -23,6 +23,8 @@ pub mod scan;
 mod window;
 pub use host::*;
 pub mod files;
+mod presets;
+pub use presets::{Presets, folder, folder_of, load_preset, presets_of, take_presets};
 #[cfg(not(target_arch = "wasm32"))]
 pub mod unpack;
 
