@@ -3,8 +3,8 @@
 use super::*;
 use crate::ui::pc::Window;
 
-const MIXER_BUTTON: (&str, &str) = ("pc toolbar", "Mixer");
-const ROLL_BUTTON: (&str, &str) = ("pc toolbar", "Piano roll");
+const MIXER_BUTTON: (&str, &str) = ("pc toolbar", "Mixer (F9)");
+const ROLL_BUTTON: (&str, &str) = ("pc toolbar", "Piano roll (F7)");
 
 fn pc_rig() -> Rig {
     let mut rig = Rig::with_drums_and_synth();

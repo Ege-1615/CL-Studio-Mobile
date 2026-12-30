@@ -9,8 +9,9 @@ use honeydew_audio::lemon;
 use lemon_small_fx::Spec;
 use wl_stock::fx::{
     amp_rack, auto_pan, band_delay, band_splitter, bass_lifter, crusher, deep_flanger,
-    frequency_shifter, multi_filter, pitch_shifter, red_drive, shaper, utility, xy_effects,
+    frequency_shifter, multi_filter, pitch_shifter, red_drive, shaper, utility,
 };
+use wl_stock::more::{acid_bass, exciter, hyper_chorus, ott, seven_bands, stage_fx};
 use wl_stock::pattern::beat_bender;
 use wl_stock::synth::{additive, analog, drum_synth, fm, string};
 
@@ -133,8 +134,9 @@ fn stock<K: wl_stock::StockKind>(state: Vec<u8>) -> Option<Box<PluginRef>> {
     builtin(K::CLAP_ID, state)
 }
 
-/// Effector's effect, X and Y, the LFO's way to each and the mix: floats 67 on of its state.
-fn effector(state: &[u8]) -> Option<Vec<u8>> {
+/// What a mixer slot with Effector becomes: its effect, X and Y, the LFO's way to each and the mix are floats 67 on of
+/// its state. Many projects have one on every insert that does nothing (Lo-fi at X and Y 0): it is left out.
+fn effector(state: &[u8]) -> Option<Slot> {
     let float = |k: usize| {
         let at = state.get(4 * k..4 * k + 4)?;
         let v = f32::from_le_bytes(at.try_into().ok()?);
@@ -142,14 +144,153 @@ fn effector(state: &[u8]) -> Option<Vec<u8>> {
     };
     let thousand = |k| Some((float(k)? * 1000.0).round() as i32);
     let around = |k| Some((float(k)? * 200.0).round() as i32 - 100);
-    Some(xy_effects::state(&[
-        ("effect", (float(67)? * 11.0).round() as i32),
-        ("x", thousand(70)?),
-        ("y", thousand(71)?),
-        ("x_mod", around(74)?),
-        ("y_mod", around(75)?),
+    let effect = (float(67)? * 11.0).round() as i32;
+    let (x, y) = (thousand(70)?, thousand(71)?);
+    let moves = [around(74)?, around(75)?];
+    if effect == 1 && moves == [0, 0] && x < 20 && y < 20 {
+        return Some(Slot::Silent);
+    }
+    let state = stage_fx::state(&[
+        ("effect", effect),
+        ("x", x),
+        ("y", y),
+        ("x_mod", moves[0]),
+        ("y_mod", moves[1]),
         ("wet", (float(77)? * 100.0).round() as i32),
-    ]))
+    ]);
+    Some(Slot::Plugin(stock::<stage_fx::Kind>(state)?))
+}
+
+/// The floats a third-party plugin's saved state holds, and whether they are its params 0 to 1: a VST3 one's state in FL's
+/// frame, a VST2 one's params in FL's list of them.
+fn floats(state: &[u8]) -> Option<(Vec<f32>, bool)> {
+    let int = |b: &[u8], at: usize| {
+        let word = b.get(at..at + 4)?;
+        Some(u32::from_le_bytes(word.try_into().ok()?) as usize)
+    };
+    let read = |b: &[u8], n: usize| {
+        let words = b.get(..n.checked_mul(4)?)?.as_chunks::<4>().0.iter();
+        Some(words.map(|&w| f32::from_le_bytes(w)).collect::<Vec<f32>>())
+    };
+    if state.starts_with(&[0xF7, 0xFF, 0xFF, 0xFF, 5]) {
+        return Some((read(state.get(25..)?, int(state, 21)?)?, true));
+    }
+    if !state.starts_with(&[1, 0, 0, 0]) {
+        return None;
+    }
+    let part = state.get(92..)?.get(..int(state, 84)?)?;
+    let values = match part.get(..4)? {
+        // FabFilter's: a number, how many, and as many floats; an older one has the preset's name before them.
+        b"FFBS" => read(part.get(12..)?, int(part, 8)?)?,
+        b"FabF" => {
+            let rest = part.get(12usize.checked_add(int(part, 8)?)?..)?;
+            read(rest.get(8..)?, int(rest, 4)?)?
+        }
+        _ => read(part, part.len() / 4)?,
+    };
+    values
+        .iter()
+        .all(|v| v.is_finite())
+        .then_some((values, false))
+}
+
+/// What stands in for a third-party effect that is not installed here, where its settings are read: the compressor OTT,
+/// and FabFilter's equalizers and limiter. Others keep their place and let the sound pass.
+pub fn theirs(plugin: &PluginRef) -> Option<Slot> {
+    let name = plugin.name.trim().to_lowercase();
+    let name = name.strip_prefix("fabfilter ").unwrap_or(&name);
+    if !matches!(name, "ott" | "pro-q 4" | "pro-q 3" | "pro-l 2") {
+        return None;
+    }
+    let (v, normal) = floats(&plugin.state)?;
+    match name {
+        "ott" if v.len() >= 19 && v.iter().all(|v| (0.0..=1.0).contains(v)) => {
+            let at = |k: usize| (v[k] * 1000.0).round() as i32;
+            let on = |k: usize| i32::from(v[k] < 0.5);
+            if v.get(19).is_some_and(|&off| off >= 0.5) {
+                return Some(Slot::Silent);
+            }
+            Some(Slot::Plugin(stock::<ott::Kind>(ott::state(&[
+                ("depth", at(0)),
+                ("time", at(1)),
+                ("in_gain", at(2)),
+                ("out_gain", at(3)),
+                ("thresh_l", at(5)),
+                ("thresh_m", at(6)),
+                ("thresh_h", at(7)),
+                ("gain_l", at(8)),
+                ("gain_m", at(9)),
+                ("gain_h", at(10)),
+                ("up_l", on(11)),
+                ("up_m", on(12)),
+                ("up_h", on(13)),
+                ("down_l", on(14)),
+                ("down_m", on(15)),
+                ("down_h", on(16)),
+                ("upward", at(17)),
+                ("downward", at(18)),
+            ]))?))
+        }
+        "pro-q 4" if !normal && v.len() >= 24 * 23 => bands(v[..24 * 23].chunks(23)),
+        "pro-q 3" if !normal && v.len() >= 24 * 13 => bands(v[..24 * 13].chunks(13)),
+        // Its gain, and the level after it.
+        "pro-l 2" if !normal && v.len() >= 19 && v[0] >= 0.0 => {
+            use lemon::dynamics::{CEILING, GAIN, level};
+            let out = f64::from(v[18]).clamp(-24.0, 0.0);
+            let values = [(GAIN, f64::from(v[0]) + out, 7.0), (CEILING, out, 3.0)];
+            let set = values.map(|(k, db, base)| {
+                let off = |v: &i32| (20.0 * f64::from(level(*v, base)).log10() - db).abs();
+                let best = (1..=2000).min_by(|a, b| off(a).total_cmp(&off(b)));
+                (k + 1, best.unwrap_or(1000) as f32 / 2000.0)
+            });
+            Some(Slot::Module(lemon::LIMITER, set.to_vec()))
+        }
+        _ => None,
+    }
+}
+
+/// Pro-Q's bands (used, on, the frequency as a power of 2, dB, Q 0 to 1, shape, slope) on Parametric EQ 2's seven: the
+/// cuts first, then what moves most.
+fn bands<'a>(bands: impl Iterator<Item = &'a [f32]>) -> Option<Slot> {
+    let shape = |b: &[f32]| b[5] as i32;
+    let leveled = |b: &[f32]| matches!(shape(b), 0 | 1 | 3);
+    // Neither an all-pass nor a tilt has a like here.
+    let mut used: Vec<&[f32]> = bands
+        .filter(|b| b[0] >= 0.5 && b[1] >= 0.5 && (0..=6).contains(&shape(b)))
+        .filter(|b| !leveled(b) || b[3].abs() > 0.05)
+        .collect();
+    let weight = |b: &[f32]| if leveled(b) { b[3].abs() } else { 100.0 };
+    used.sort_by(|a, b| weight(b).total_cmp(&weight(a)));
+    used.truncate(7);
+    let mut fields = Vec::new();
+    for k in 0..7 {
+        let Some(b) = used.get(k) else {
+            fields.push((22 + k, 0));
+            continue;
+        };
+        let kind = [6, 5, 3, 7, 1, 4, 2][shape(b) as usize];
+        let place = ((f64::from(b[2]).exp2() / 20.0).ln() / 1000f64.ln()).clamp(0.0, 1.0);
+        let steep = match b[6] as i32 {
+            _ if !matches!(kind, 1 | 3) => 0,
+            ..=2 => 0,
+            3 | 4 => -1,
+            5 | 6 => -2,
+            _ => -3,
+        };
+        fields.extend([
+            (1 + k, (b[3].clamp(-18.0, 18.0) * 100.0) as i32),
+            (8 + k, (place * 65_536.0) as i32),
+            (22 + k, kind),
+            (29 + k, steep),
+        ]);
+        if matches!(kind, 2 | 4 | 6) {
+            let q = 0.025 * 1600f64.powf(f64::from(b[4].clamp(0.0, 1.0)));
+            let octaves = 2.0 * (0.5 / q).asinh() / std::f64::consts::LN_2;
+            let width = ((octaves - 0.1) / 4.9).clamp(0.0, 1.0);
+            fields.push((15 + k, (width * 65_536.0) as i32));
+        }
+    }
+    eq(fields)
 }
 
 /// The FL Studio plugins our built-in plugin or module called `name` stands in for: what a search for one of them by its
@@ -167,7 +308,7 @@ pub fn stands_in_for(name: &str) -> &'static str {
         "WL Chorus" => "fruity chorus hyper chorus vintage chorus",
         "WL Phaser" => "fruity phaser vintage phaser",
         "Fast Distortion" => "fruity fast dist",
-        "WL Beat Bender" => "gross beat scratcher transporter",
+        "WL Beat Bender" => "gross beat scratcher",
         "WL Red Drive" => "fruity blood overdrive",
         "WL Shaper" => "fruity waveshaper",
         "WL Auto Pan" => "fruity panomatic",
@@ -178,7 +319,13 @@ pub fn stands_in_for(name: &str) -> &'static str {
         "WL Band Splitter" => "frequency splitter",
         "WL Bass Lifter" => "low lifter fruity bass boost",
         "WL Band Delay" => "multiband delay fruity delay bank",
-        "WL XY Effects" => "effector",
+        "WL Stage FX" => "effector",
+        "WL OTT" => "ott multiband compressor",
+        "WL Seven Band EQ" => "fruity 7 band eq equo",
+        "WL Hyper Chorus" => "hyper chorus vintage chorus",
+        "WL Exciter" => "emphasizer",
+        "WL Retrigger" => "transporter",
+        "WL Acid Bass" => "transistor bass",
         "WL Amp Rack" => "hardcore distructor",
         "WL Utility" => "fruity center fruity phase inverter fruity mute 2",
         "WL Analog" => "simsynth poizone sawer kepler exo autogun minisynth",
@@ -229,6 +376,19 @@ pub fn driven(name: &str, p: u16) -> Option<(usize, f64, f64)> {
         "pitch shifter" if p == 0 => same,
         _ => None,
     }
+}
+
+/// [`driven`] for a third-party effect that [`theirs`] stands in for.
+pub fn driven_theirs(name: &str, p: u16) -> Option<(usize, f64, f64)> {
+    let p = usize::from(p);
+    let at = match (name.trim().to_lowercase().as_str(), p) {
+        ("ott", 0..=3) => p,
+        ("ott", 5..=7) => p + 4,
+        ("ott", 8..=10) => p - 2,
+        ("ott", 17 | 18) => p - 13,
+        _ => return None,
+    };
+    Some((at + 1, 0.0, 1.0))
 }
 
 /// Parametric EQ 2's state with these stored fields over a new one's.
@@ -405,10 +565,17 @@ pub fn effect(name: &str, state: &[u8], bpm: f64) -> Option<Slot> {
         "flangus" => Some(Slot::Like(stock::<deep_flanger::Kind>(
             deep_flanger::state(&[]),
         )?)),
-        "effector" => Some(match effector(state) {
-            Some(state) => Slot::Plugin(stock::<xy_effects::Kind>(state)?),
-            None => Slot::Like(stock::<xy_effects::Kind>(xy_effects::state(&[("wet", 0)]))?),
-        }),
+        // Its settings unread, it is left out: a guess on every insert that has one spoils a song.
+        "effector" => Some(effector(state).unwrap_or(Slot::Silent)),
+        "7 band eq" => Some(Slot::Like(stock::<seven_bands::Kind>(seven_bands::state(
+            &[],
+        ))?)),
+        "emphasizer" => Some(Slot::Like(stock::<exciter::Kind>(exciter::state(&[(
+            "air", 0,
+        )]))?)),
+        "hyper chorus" => Some(Slot::Like(stock::<hyper_chorus::Kind>(
+            hyper_chorus::state(&[]),
+        )?)),
         // Its pitch in cents comes first.
         "pitch shifter" if state.len() >= 8 && int(state, 0) == 7 => {
             let pitch = [("pitch", int(state, 1))];
@@ -450,7 +617,7 @@ pub fn effect(name: &str, state: &[u8], bpm: f64) -> Option<Slot> {
         "phase inverter" | "mute 2" => {
             Some(Slot::Like(stock::<utility::Kind>(utility::state(&[]))?))
         }
-        "hyper chorus" | "vintage chorus" => Some(Slot::Module(11, Vec::new())),
+        "vintage chorus" => Some(Slot::Module(11, Vec::new())),
         "vintage phaser" => Some(Slot::Module(14, vec![(5, 0.5)])),
         "tuner" => Some(Slot::Module(24, Vec::new())),
         "send"
@@ -650,6 +817,7 @@ pub fn synth(plugin: &str, channel: &str, state: &[u8]) -> Option<(Box<PluginRef
             let state = string::state(&[("touch", 1), ("color", 75), ("drive", 70), ("decay", 70)]);
             (stock::<string::Kind>(state)?, false)
         }
+        "transistor bass" => (stock::<acid_bass::Kind>(acid_bass::state(&[]))?, false),
         "fruit kick" | "bassdrum" => (stock::<drum_synth::Kind>(drum_synth::state(&[]))?, false),
         "drumaxx" | "drumpad" | "fruity drumsynth live" => {
             let is = |list: &[&str]| words.iter().any(|w| list.contains(w));
@@ -825,14 +993,24 @@ mod tests {
             floats[k] = v;
         }
         let state: Vec<u8> = floats.iter().flat_map(|v| v.to_le_bytes()).collect();
-        let want = xy_effects::state(&[
+        let want = stage_fx::state(&[
             ("effect", 6),
             ("x", 676),
             ("y", 468),
             ("y_mod", 50),
             ("wet", 100),
         ]);
-        assert_eq!(effector(&state), Some(want));
+        let Some(Slot::Plugin(plugin)) = effector(&state) else {
+            panic!("a stage effect");
+        };
+        assert_eq!(plugin.state[..], want[..]);
+        // One that does nothing is no effect, nor one that is not read.
+        for (k, v) in [(67, 1.0 / 11.0), (70, 0.0), (71, 0.0), (75, 0.5)] {
+            floats[k] = v;
+        }
+        let state: Vec<u8> = floats.iter().flat_map(|v| v.to_le_bytes()).collect();
+        assert_eq!(effect("Effector", &state, 120.0), Some(Slot::Silent));
+        assert_eq!(effect("Effector", &[], 120.0), Some(Slot::Silent));
         for plugin in [
             "SimSynth",
             "PoiZone",
@@ -850,6 +1028,33 @@ mod tests {
         assert!(synth("Serum", "Bass", &[]).is_none());
         assert_eq!(effect("Wave Candy", &[], 120.0), Some(Slot::Silent));
         assert_eq!(effect("kHs Distortion", &[], 120.0), None);
+        // OTT that is not installed, as a VST2 plugin's params and in a VST3 one's frame.
+        let mut v = [0.5f32; 20];
+        (v[0], v[17]) = (0.2, 0.0);
+        v[11..17].fill(0.0);
+        (v[4], v[19]) = (0.0, 0.0);
+        let bytes: Vec<u8> = v.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut vst2 = vec![0xF7, 0xFF, 0xFF, 0xFF, 5];
+        vst2.extend([0; 16]);
+        vst2.extend(20u32.to_le_bytes());
+        vst2.extend(&bytes);
+        let mut vst3 = vec![1, 0, 0, 0];
+        vst3.resize(84, 0);
+        vst3.extend(80u64.to_le_bytes());
+        vst3.extend(&bytes);
+        let want = ott::state(&[("depth", 200), ("upward", 0)]);
+        for state in [vst2, vst3] {
+            let plugin = PluginRef {
+                name: "OTT".into(),
+                state: state.into(),
+                ..PluginRef::default()
+            };
+            let Some(Slot::Plugin(ours)) = theirs(&plugin) else {
+                panic!("a compressor");
+            };
+            assert_eq!((ours.name.as_str(), &ours.state[..]), ("WL OTT", &want[..]));
+        }
+        assert_eq!(driven_theirs("OTT", 17), Some((5, 0.0, 1.0)));
         // An older project's, through the wrapper.
         let mut old = vec![
             0xF7, 0xFF, 0xFF, 0xFF, 5, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0,

@@ -105,6 +105,7 @@ const SPEC: &[(&str, &[&str])] = &[
             "Drum Sampler",
             "Sampler",
             "Trio",
+            "WL Acid Bass",
             "WL Additive",
             "WL Analog",
             "WL Drum Synth",
@@ -134,16 +135,21 @@ const SPEC: &[(&str, &[&str])] = &[
             "WL Chorus",
             "WL Crusher",
             "WL Deep Flanger",
+            "WL Exciter",
             "WL Filter",
             "WL Flanger",
             "WL Frequency Shifter",
+            "WL Hyper Chorus",
             "WL Multi Filter",
+            "WL OTT",
             "WL Phaser",
             "WL Pitch Shifter",
             "WL Red Drive",
+            "WL Retrigger",
+            "WL Seven Band EQ",
             "WL Shaper",
+            "WL Stage FX",
             "WL Utility",
-            "WL XY Effects",
         ],
     ),
 ];
@@ -268,6 +274,7 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
             "Citrus",
             "Drum Sampler",
             "WL Slicer",
+            "WL Acid Bass",
             "WL Additive",
             "WL Analog",
             "WL Drum Synth",
@@ -346,7 +353,8 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
             "Tuned EQ",
             "WL STUDIO PLUGINS",
             "Parametric EQ",
-            "WL Frequency Shifter"
+            "WL Frequency Shifter",
+            "WL Seven Band EQ"
         ]
     );
     assert_eq!(
@@ -369,6 +377,7 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
             "Parametric EQ",
             "Peak Controller",
             "Transient Processor",
+            "WL Retrigger",
         ]
     );
     assert!(rows("zzz").is_empty());
@@ -958,6 +967,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Drum Sampler",
             "Sampler",
             "Trio",
+            "WL Acid Bass",
             "WL Additive",
             "WL Analog",
             "WL Drum Synth",
@@ -1039,16 +1049,21 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "WL Chorus",
             "WL Crusher",
             "WL Deep Flanger",
+            "WL Exciter",
             "WL Filter",
             "WL Flanger",
             "WL Frequency Shifter",
+            "WL Hyper Chorus",
             "WL Multi Filter",
+            "WL OTT",
             "WL Phaser",
             "WL Pitch Shifter",
             "WL Red Drive",
+            "WL Retrigger",
+            "WL Seven Band EQ",
             "WL Shaper",
+            "WL Stage FX",
             "WL Utility",
-            "WL XY Effects",
         ]
     );
     // The search filters it, in the same order.
@@ -1132,15 +1147,15 @@ fn sort_offers_a_z_and_category_whose_pick_reorders_the_list() {
 fn dragging_scrolls_to_the_end_of_the_list_and_no_further() {
     let mut rig = Rig::new();
     let list = rig.layout().list;
-    for _ in 0..12 {
+    for _ in 0..14 {
         rig.drag(pos2(200.0, 480.0), pos2(200.0, 80.0));
     }
     // The drags pick nothing, and the last row now sits at the bottom of the list.
     assert_eq!(rig.action, None);
     assert!(!rig.shows("Paste"));
-    let at = rig.text_at("WL XY Effects");
+    let at = rig.text_at("WL Utility");
     assert_eq!(at.y, list.bottom() - 24.0);
-    let last = "clap:org.wlstudio.xy-effects";
+    let last = "clap:org.wlstudio.utility";
     assert_eq!(rig.click(at), Some(BrowserAction::Plugin(last)));
 }
 
@@ -1163,7 +1178,7 @@ fn the_wheel_scrolls_the_list_only_over_it() {
     assert_eq!(rig.text_at("3x Osc").y, first);
     // And at the end.
     rig.wheel(pos2(200.0, 400.0), -5000.0);
-    assert_eq!(rig.text_at("WL XY Effects").y, list.bottom() - 24.0);
+    assert_eq!(rig.text_at("WL Utility").y, list.bottom() - 24.0);
 }
 
 #[test]
@@ -1176,7 +1191,7 @@ fn a_narrower_query_clamps_the_scroll_to_the_shorter_list() {
         for _ in 0..20 {
             rig.drag(pos2(200.0, 480.0), pos2(200.0, 120.0));
         }
-        assert!(rig.shows("WL XY Effects"));
+        assert!(rig.shows("WL Utility"));
         rig
     };
 

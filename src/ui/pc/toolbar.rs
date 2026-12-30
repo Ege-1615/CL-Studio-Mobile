@@ -60,6 +60,7 @@ enum Pick {
     Editor,
     Rack,
     Arrange,
+    Slate,
     Mobile,
     WhatsNew,
     Credits,
@@ -97,6 +98,7 @@ fn items(menu: Menu, pc: &Pc, input: &ScreenInput) -> Vec<PopupItem<Pick>> {
         ],
         Menu::Options => vec![
             (Main(MenuTab::Settings), "SETTINGS", true, false),
+            (Slate, "Blue-gray look", true, slate(input.settings)),
             (Mobile, "Mobile interface", true, false),
         ],
         Menu::Help => vec![
@@ -209,6 +211,69 @@ fn display(ui: &Ui, cx: &UiCtx, r: Rect) {
     let line = eframe::egui::Stroke::new(1.0 / cx.m.ppp(), Color32::from_white_alpha(22));
     ui.painter()
         .rect_stroke(r, radius, line, eframe::egui::StrokeKind::Inside);
+}
+
+/// The switch between the current clip and the song in `r`, the one that plays lit; whether it was turned.
+fn clip_or_song(ui: &mut Ui, cx: &UiCtx, r: Rect, clip: bool, enabled: bool) -> bool {
+    let (m, c) = (cx.m, &cx.theme.colors);
+    let sense = if enabled || clip {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let hit = ui.interact(r, Id::new("pc clip or song"), sense);
+    display(ui, cx, r);
+    let (top, bottom) = r.shrink(0.12 * m.u(1.0)).split_top_bottom_at_fraction(0.5);
+    for (half, label, on) in [(top, "CLIP", clip), (bottom, "SONG", !clip)] {
+        if on {
+            let accent = c.accent.to_color32();
+            ui.painter().rect_filled(half, 0.08 * m.u(1.0), accent);
+        }
+        let ink = match on {
+            true => c.background.to_color32(),
+            false => c.text.to_color32().gamma_multiply(0.45),
+        };
+        let label = crate::i18n::tr(label);
+        widgets::shrink(ui.painter(), m, half, Align2::CENTER_CENTER, label, 8, ink);
+    }
+    tooltip::tip(ui, r, "Play the clip or the song", None);
+    hit.clicked()
+}
+
+/// The song's volume in `r`: the master's level.
+fn volume(ui: &mut Ui, app: &mut AppCtx, screen: &mut MainScreen, r: Rect) {
+    let cx = app.cx;
+    let Some(master) = app.song.channels.first_mut() else {
+        return;
+    };
+    let id = Id::new("pc volume");
+    let links = links::links(&master.file.cc_links);
+    let color = channel_color(master.hue, cx.theme).to_color32();
+    let control = Control {
+        menu: ParamMenu::bound(links::has(&links, 0, 0)),
+        ring_text: false,
+        ..Control::new(id, r.shrink(0.1 * cx.m.u(1.0)), "", color, widgets::UNITY)
+    };
+    let text = |v| crate::params::CHANNEL_PARAMS[0].display_text(v);
+    let changed = widgets::knob(ui, &cx, &control, &mut master.params.0[0], text).changed();
+    let value = master.params.0[0];
+    tooltip::tip(ui, r, "Main volume", None);
+    let target = AutomationTarget {
+        instance_id: 0,
+        param: 0,
+    };
+    if let Some(touch) = Touch::new(target, widgets::signal(ui, id)) {
+        screen.touch = Some((0, touch));
+    }
+    if changed {
+        app.channel_param_edited();
+        app.audio.send(AudioCommand::SetParam {
+            channel: 0,
+            instance_id: 0,
+            index: 0,
+            value,
+        });
+    }
 }
 
 /// The song's pitch in `r`: its knob (the master's Pitch Bend, as on its mixer strip) and the semitones beside it. Its
@@ -341,13 +406,21 @@ pub fn show(
     );
     let dim = text.gamma_multiply(0.7);
     if !narrow {
+        // What the control under the pointer does, else the song's name.
+        let panel = name.expand2(vec2(0.15 * u, 0.0));
+        display(ui, &cx, panel);
+        let hint = tooltip::hint(ui.ctx()).map(crate::i18n::tr);
+        let (words, ink) = match hint {
+            Some(hint) => (hint, c.accent.to_color32()),
+            None => (title, dim),
+        };
         widgets::truncated(
             ui.painter(),
-            name,
+            name.shrink2(vec2(0.15 * u, 0.0)),
             Align2::LEFT_CENTER,
-            title,
+            words,
             font.clone(),
-            dim,
+            ink,
             5,
         );
     }
@@ -360,7 +433,7 @@ pub fn show(
     };
     let mut x = left + 0.2 * u;
     // All of it shows: the slots narrow together where the full ones do not fit.
-    let all = 10.6 * u + 13.15 * h + 19.0 * 0.12 * u;
+    let all = 10.6 * u + 14.6 * h + 20.0 * 0.12 * u;
     let fit = ((rect.right() - 0.1 * u - x) / all).clamp(0.3, 1.0);
     let pad = 0.12 * u * fit;
     let mut slot = |w: f32| {
@@ -393,17 +466,10 @@ pub fn show(
         10,
         text,
     );
-    let solo = slot(h);
-    if input.can_preview || input.preview.is_some() {
-        let look = Look::new(IconId::SoloClip, "Solo clip").on(input.preview.is_some());
-        actions.preview |= button(ui, &cx, solo, look).clicked();
-    } else {
-        let look = Look {
-            enabled: false,
-            ..Look::new(IconId::SoloClip, "Solo clip")
-        };
-        button(ui, &cx, solo, look);
-    }
+    // The clip alone, or the song: the desktop studios' switch.
+    let switch = slot(h * 1.45);
+    let can = input.can_preview || input.preview.is_some();
+    actions.preview |= clip_or_song(ui, &cx, switch, input.preview.is_some(), can);
     if button(
         ui,
         &cx,
@@ -449,6 +515,7 @@ pub fn show(
     if hit.clicked() {
         navs.push(Nav::Toggle(Overlay::TempoEditor));
     }
+    volume(ui, app, screen, slot(h));
     pitch(ui, app, screen, slot(h + 1.9 * u));
 
     // The windows.
@@ -456,25 +523,25 @@ pub fn show(
     let editor = !matches!(input.view, View::Playlist | View::Mixer);
     let rack = regions_rack_open(app);
     let windows = [
-        (Pick::Editor, IconId::Piano, "Piano roll", editor, None),
+        (Pick::Editor, IconId::Piano, "Piano roll (F7)", editor, None),
         (
             Pick::Toggle(Window::Channels),
             IconId::StepSeq,
-            "Channel Rack",
+            "Channel Rack (F6)",
             pc.channels_open,
             None,
         ),
         (
             Pick::Toggle(Window::Mixer),
             IconId::Mixer,
-            "Mixer",
+            "Mixer (F9)",
             pc.mixer_open,
-            Some("showMainMixer"),
+            None,
         ),
         (
             Pick::Browser,
             IconId::Browser,
-            "Browser",
+            "Browser (Alt+F8)",
             pc.browser_open,
             None,
         ),
@@ -483,7 +550,7 @@ pub fn show(
             IconId::RackTab,
             "Plugins of this channel",
             rack,
-            Some("showRack"),
+            None,
         ),
         (
             Pick::Keys,
@@ -565,6 +632,13 @@ pub fn show(
     }
 }
 
+/// The built-in theme closest to a desktop studio's look.
+const SLATE: u32 = 2;
+
+fn slate(settings: &crate::settings::Settings) -> bool {
+    settings.theme == SLATE && settings.custom_theme.is_empty()
+}
+
 fn regions_rack_open(app: &AppCtx) -> bool {
     app.regions.rack.left() < app.regions.area.right()
 }
@@ -609,6 +683,11 @@ fn apply(
         },
         Pick::Rack => navs.push(Nav::Toggle(Overlay::Rack(*app.selected))),
         Pick::Arrange => pc.arrange(),
+        Pick::Slate => {
+            let on = slate(app.settings);
+            app.settings.theme = if on { 0 } else { SLATE };
+            app.settings.custom_theme.clear();
+        }
         Pick::Mobile => app.settings.pc_interface = false,
         Pick::WhatsNew => navs.push(Nav::Open(Overlay::WhatsNew)),
         Pick::Credits => navs.push(Nav::Open(Overlay::Credits)),

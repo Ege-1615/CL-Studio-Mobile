@@ -6,6 +6,7 @@
 
 pub mod dsp;
 pub mod fx;
+pub mod more;
 pub mod pattern;
 pub mod plugin;
 pub mod synth;

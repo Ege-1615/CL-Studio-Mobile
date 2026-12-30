@@ -1,5 +1,5 @@
 use crate::plugin::{Engine, Song, StockKind};
-use crate::{fx, pattern, synth};
+use crate::{fx, more, pattern, synth};
 
 const RATE: f32 = 48_000.0;
 
@@ -60,15 +60,17 @@ macro_rules! effects {
         each!($f: pattern::beat_bender::Kind, fx::red_drive::Kind, fx::shaper::Kind,
             fx::auto_pan::Kind, fx::deep_flanger::Kind, fx::crusher::Kind, fx::multi_filter::Kind,
             fx::frequency_shifter::Kind, fx::pitch_shifter::Kind, fx::band_splitter::Kind,
-            fx::bass_lifter::Kind, fx::band_delay::Kind, fx::xy_effects::Kind, fx::amp_rack::Kind,
-            fx::utility::Kind)
+            fx::bass_lifter::Kind, fx::band_delay::Kind, fx::amp_rack::Kind,
+            fx::utility::Kind,
+            more::ott::Kind, more::stage_fx::Kind, more::seven_bands::Kind, more::hyper_chorus::Kind,
+            more::exciter::Kind, more::retrigger::Kind)
     };
 }
 
 macro_rules! instruments {
     ($f:ident) => {
         each!($f: synth::analog::Kind, synth::fm::Kind, synth::string::Kind, synth::additive::Kind,
-            synth::drum_synth::Kind)
+            synth::drum_synth::Kind, more::acid_bass::Kind)
     };
 }
 
@@ -285,4 +287,48 @@ fn texts_read_back() {
     }
     effects!(check);
     instruments!(check);
+}
+
+/// Quiet sound comes up, loud sound goes down against it, and Depth 0 leaves both.
+#[test]
+fn ott_brings_loud_and_quiet_together() {
+    let level = |amp: f32, depth: i32| {
+        let input: Vec<f32> = sine(1000.0, 96_000).iter().map(|x| x * 2.0 * amp).collect();
+        let mut ott = with::<more::ott::Kind>(&[("depth", depth)]);
+        20.0 * (rms(&run(&mut *ott, &input, true)[72_000..]) * 2f32.sqrt()).log10()
+    };
+    assert!((level(0.5, 0) + 6.0).abs() < 0.3, "{}", level(0.5, 0));
+    let (loud, quiet) = (level(0.5, 1000), level(0.003, 1000));
+    assert!(loud < -14.0 && quiet > -40.0, "{loud} {quiet}");
+    // Silence stays silence.
+    let mut ott = with::<more::ott::Kind>(&[("depth", 1000)]);
+    assert!(rms(&run(&mut *ott, &vec![1e-7; 48_000], true)) < 1e-6);
+}
+
+/// The room of the stage effect stays under the sound at every X.
+#[test]
+fn a_stage_room_is_no_louder_than_the_sound() {
+    for x in [0, 460, 1000] {
+        let mut noise = crate::dsp::Noise::default();
+        let input: Vec<f32> = (0..96_000).map(|_| 0.3 * noise.next()).collect();
+        let mut room = with::<more::stage_fx::Kind>(&[("effect", 6), ("x", x), ("y", 1000)]);
+        let out = run(&mut *room, &input, true);
+        let more = 20.0 * (rms(&out[48_000..]) / rms(&input[48_000..])).log10();
+        assert!((0.0..2.5).contains(&more), "X {x}: {more} dB");
+    }
+}
+
+#[test]
+fn a_retrigger_plays_the_piece_again() {
+    // A beat is 24000 frames; the last four steps are the bar's last beat, in pieces of a step.
+    let count: Vec<f32> = (0..96_000).map(|i| i as f32 * 1e-6).collect();
+    let out = run(&mut *with::<more::retrigger::Kind>(&[]), &count, true);
+    let near = |at: usize, from: usize| (out[at] - count[from]).abs() < 2e-5;
+    assert!(near(40_000, 40_000) && near(75_000, 75_000));
+    assert!(
+        near(81_000, 75_000) && near(93_000, 75_000),
+        "{} {}",
+        out[81_000],
+        out[93_000]
+    );
 }

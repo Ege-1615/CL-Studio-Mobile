@@ -66,13 +66,32 @@ fn is_preset(path: &Path) -> bool {
 
 /// What is in `folder` of `VSTS`: folders and presets.
 fn presets_in(folder: &Path) -> Vec<SongEntry> {
+    // The list of a maker's files is a folder of them.
+    if let Some(listed) = plugin_presets::listed(folder) {
+        let entry = |(name, path, is_folder): (String, PathBuf, bool)| SongEntry {
+            name: match is_folder {
+                true => name,
+                false => path
+                    .file_stem()
+                    .map_or(name, |n| n.to_string_lossy().into_owned()),
+            },
+            is_folder,
+            recency: 0,
+            path,
+        };
+        return listed.into_iter().map(entry).collect();
+    }
     let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
     let entry = |path: PathBuf| {
-        let is_folder = path.is_dir();
+        let is_folder = path.is_dir() || path.ends_with(plugin_presets::LIST);
         let name = if is_folder {
             path.file_name()
         } else {
             path.file_stem()
+        };
+        let name = match path.ends_with(plugin_presets::LIST) {
+            true => path.file_stem(),
+            false => name,
         };
         Some(SongEntry {
             name: name?.to_string_lossy().into_owned(),
@@ -395,7 +414,8 @@ impl Browser {
                 .files
                 .flash("Double-click: adds the plugin with this preset.");
         };
-        let loaded = (std::fs::read(path).map_err(|e| e.to_string())).and_then(|bytes| {
+        let file = plugin_presets::real(path).unwrap_or_else(|| path.to_owned());
+        let loaded = (std::fs::read(file).map_err(|e| e.to_string())).and_then(|bytes| {
             preset_picker::load_module(app, current, id, Some((path, &bytes)), None)
         });
         if let Err(why) = loaded {

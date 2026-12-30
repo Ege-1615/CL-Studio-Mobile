@@ -20,6 +20,7 @@
 //! ([`SongLibrary::restore_path`], [`super::file_ops::restore`]): an item goes back to its first place, the missing
 //! folders made and a taken name numbered.
 
+use crate::project_files::plugin_presets;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
@@ -1056,6 +1057,16 @@ impl SongLibrary for NativeLibrary {
         let Some(dir) = folder.or(self.root.as_deref()) else {
             return Ok(Vec::new());
         };
+        // WL Studio: the list of the preset files a plugin's maker keeps elsewhere, as a folder of them.
+        if let Some(listed) = plugin_presets::listed(dir) {
+            let entry = |(name, path, is_folder): (String, PathBuf, bool)| SongEntry {
+                name,
+                path,
+                is_folder,
+                recency: 0,
+            };
+            return Ok(listed.into_iter().map(entry).collect());
+        }
         let mut songs = Vec::new();
         let entries = match std::fs::read_dir(dir) {
             Err(e) if folder.is_none() && e.kind() == io::ErrorKind::NotFound => None,
@@ -1073,7 +1084,10 @@ impl SongLibrary for NativeLibrary {
             let name = entry.file_name().to_string_lossy().into_owned();
             // `DirEntry::file_type` does not follow links, and most systems give it with the entry.
             let kind = entry.file_type().ok()?;
-            let is_folder = kind.is_dir();
+            // Only a plugin's picker lists that one: no other takes its files.
+            let list =
+                name == plugin_presets::LIST && self.exts.contains(&plugin_presets::WLPRESET_EXT);
+            let is_folder = kind.is_dir() || list;
             let is_song = Path::new(&name)
                 .extension()
                 .is_some_and(|e| self.exts.iter().any(|x| e.eq_ignore_ascii_case(x)))
@@ -1136,6 +1150,8 @@ impl SongLibrary for NativeLibrary {
 
     fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
         use crate::project_files::{read_file_limited, read_limit};
+        let real = plugin_presets::real(path);
+        let path = real.as_deref().unwrap_or(path);
         // ponytail: checked, then opened (a link swapped in between is followed); O_NOFOLLOW if that matters.
         if std::fs::symlink_metadata(path)?.is_symlink() {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "a link"));

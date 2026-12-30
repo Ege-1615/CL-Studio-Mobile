@@ -65,7 +65,7 @@ const ENTRIES: &[*const c_void] = &lemon_plugins![
     wl_stock::fx::band_splitter,
     wl_stock::fx::bass_lifter,
     wl_stock::fx::band_delay,
-    wl_stock::fx::xy_effects,
+    wl_stock::more::stage_fx,
     wl_stock::fx::amp_rack,
     wl_stock::fx::utility,
     wl_stock::synth::analog,
@@ -73,6 +73,12 @@ const ENTRIES: &[*const c_void] = &lemon_plugins![
     wl_stock::synth::string,
     wl_stock::synth::additive,
     wl_stock::synth::drum_synth,
+    wl_stock::more::ott,
+    wl_stock::more::seven_bands,
+    wl_stock::more::hyper_chorus,
+    wl_stock::more::exciter,
+    wl_stock::more::retrigger,
+    wl_stock::more::acid_bass,
 ];
 
 /// Each one's VST3 copy's class id, by CLAP id: upstream's `Vst3Plugin::VST3_CLASS_ID` (`plugins/*/src/lib.rs`), which
@@ -215,6 +221,11 @@ fn editor_size(lib: &Arc<dyn Library>, id: &str, probe: u32) -> Option<(u32, u32
 
 /// The built-in plugin a plugin of `format` (lower case) with `id` is, if any.
 pub fn find(format: &str, id: &str) -> Option<&'static Builtin> {
+    // WL XY Effects of 0.6.14 has its settings and its place.
+    let id = match id {
+        "org.wlstudio.xy-effects" => "org.wlstudio.stage-fx",
+        id => id,
+    };
     all().iter().find(|b| b.is(format, id))
 }
 
@@ -398,7 +409,7 @@ mod tests {
                 name.starts_with("WL ") && uid.starts_with("clap:org.wlstudio.") && class.is_none()
             );
         }
-        assert_eq!(added.len(), want.len() + 20);
+        assert_eq!(added.len(), want.len() + 26);
         for &(name, _, _, size) in &got[9..] {
             assert!(
                 size != super::FALLBACK_SIZE && size.0 > 0 && size.1 > 0,

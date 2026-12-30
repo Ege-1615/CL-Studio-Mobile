@@ -505,6 +505,12 @@ impl SampleCache {
             self.shapes.insert(key, table);
         }
         self.programs.extend(worker.programs);
+        // A whole song's ([`crate::project_files`]' worker): SoundFonts this cache has none of yet.
+        for (key, font) in worker.soundfonts {
+            let font = font.filter(|f| f.byte_len() <= self.room());
+            self.soundfonts.entry(key).or_insert(font);
+        }
+        self.sfz_missing.extend(worker.sfz_missing);
     }
 
     /// Starts the render `slot`'s `STR1` needs streaming in, from the decoded sample this cache holds for it: its first

@@ -225,6 +225,98 @@ fn an_fl_12_project_maps_its_tempo_channels_patterns_playlist_and_effects() {
     );
 }
 
+/// WL Studio: the mixer comes along as it is. An insert that several channels or other inserts play into is a send channel
+/// with its effects once; one that a single channel plays through is that channel's own.
+#[test]
+fn a_projects_mixer_becomes_send_channels() {
+    let insert = |name: &str, on: bool, effect: Option<&str>, routes: &[u8]| {
+        let mut flags = vec![0; 12];
+        flags[4] = if on { 12 } else { 4 };
+        let mut events = vec![
+            ev(id::MX_NAME, utf16(name)),
+            ev(id::MX_FLAGS, Value::var(flags)),
+        ];
+        if let Some(effect) = effect {
+            events.push(ev(id::PLUGIN_NAME, utf16(effect)));
+            events.push(ev(id::PLUGIN_STATE, Value::var(Vec::new())));
+        }
+        events.push(ev(id::MX_SLOT, Value::U16(0)));
+        events.push(ev(id::MX_ROUTES, Value::var(routes.to_vec())));
+        events.push(ev(id::MX_OUTPUT, Value::U32(0)));
+        events
+    };
+    let channel = |n: u16, name: &str, to: u16| {
+        vec![
+            ev(id::CH_NEW, Value::U16(n)),
+            ev(id::CH_TYPE, Value::U8(0)),
+            ev(id::DISPLAY_NAME, utf16(name)),
+            ev(id::CH_TARGET, Value::U16(to)),
+        ]
+    };
+    // Kick and Snare on Drums; Drums, and Lead on its own, into Bus; Lead keys Drums too, at no level. Spare is unused.
+    let param = |insert: u16, id: u16, v: i32| {
+        let word = 0x7000 + insert * 64;
+        let words = [
+            &0u32.to_le_bytes()[..],
+            &id.to_le_bytes(),
+            &word.to_le_bytes(),
+        ]
+        .concat();
+        [words, v.to_le_bytes().to_vec()].concat()
+    };
+    let params = [
+        param(0, 0x1FC0, 12_800),
+        param(1, 0x1FC0, 6_400),
+        param(2, 0x2001, 0),
+        param(2, 0x2003, 6_400),
+    ];
+    let bytes = flp(
+        96,
+        [
+            vec![ev(id::VERSION, Value::var(b"25.1.0.1\0".to_vec()))],
+            channel(0, "Kick", 1),
+            channel(1, "Snare", 1),
+            channel(2, "Lead", 2),
+            insert("Master", true, None, &[]),
+            insert("Drums", true, Some("Fruity Reeverb 2"), &[0, 0, 0, 1]),
+            insert("Lead", false, Some("Fruity Chorus"), &[1, 1, 0, 1]),
+            insert("Bus", true, Some("Fruity Limiter"), &[1]),
+            insert("Spare", true, Some("Fruity Limiter"), &[1]),
+            vec![ev(id::MX_PARAMS, Value::var(params.concat()))],
+        ]
+        .concat(),
+    );
+    let song = import(&bytes, factory()).unwrap().song;
+    let names: Vec<_> = song.channels.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["MASTER", "Kick", "Snare", "Lead", "Drums", "Bus"]);
+    let effects = |c: usize| {
+        let modules = song.channels[c].rack.modules.iter();
+        let instrument = SynthKind::DwSampler.type_id();
+        modules.filter(|m| m.type_id != instrument).count()
+    };
+    let counts: Vec<usize> = (0..6).map(effects).collect();
+    assert_eq!(counts, [0, 0, 0, 1, 1, 1]);
+    let id = |c: usize| song.channels[c].id;
+    let sends = |c: usize| -> Vec<(i32, f32)> {
+        let sends = song.channels[c].file.sends.iter();
+        sends.map(|s| (s.target_channel_id, s.level)).collect()
+    };
+    let (full, half) = (level_of(10_000.0), song.channels[4].params.0[0]);
+    assert_eq!(sends(1), [(id(4), 0.8531)]);
+    assert_eq!(sends(2), [(id(4), 0.8531)]);
+    let [(0, a), (bus, b)] = sends(3)[..] else {
+        panic!("{:?}", sends(3));
+    };
+    assert!(a == full && bus == id(5) && (b - half).abs() < 1e-3);
+    assert_eq!(sends(4), [(id(5), full)]);
+    assert_eq!(sends(5), [(0, full)]);
+    // The insert's fader is its channel's, and what is off there is muted.
+    assert!(half < 0.8);
+    let muted: Vec<bool> = song.channels.iter().map(|c| c.params.0[2] >= 0.5).collect();
+    assert_eq!(muted, [false, false, false, true, false, false]);
+    assert_eq!(song.channels[1].output_bus, song.channels[4].bus_id);
+}
+
 #[test]
 fn an_exported_song_passes_the_alignment_checks_and_reads_back() {
     let mut song = Song {

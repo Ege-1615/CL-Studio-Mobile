@@ -194,6 +194,7 @@ impl Rig {
         let col = Column {
             left: 0.0,
             width: self.width(),
+            named: false,
             expanded: self.expanded,
             current: self.current,
             press: self.press,

@@ -151,6 +151,8 @@ pub struct Column<'a> {
     pub width: f32,
     /// c = 1: the controls and labels show.
     pub expanded: bool,
+    /// The PC interface's: collapsed, each row still has its name and its light beside the icon.
+    pub named: bool,
     /// The current track, (channel, lane): its channel's cell is filled and its rows drawn last.
     pub current: (usize, usize),
     /// The current cell's vertical scale, from the header's press feedback (1 at rest).
@@ -241,6 +243,9 @@ pub fn show(
             }
         }
         if !col.expanded {
+            if col.named {
+                named(&mut ui, cx, song, row, (kind, rect), is_current, &mut out);
+            }
             continue;
         }
         let ch = &song.channels[row.channel];
@@ -293,6 +298,62 @@ pub fn show(
         out.changes.extend(cleared.map(|c| (c, target, 0.0)));
     }
     out
+}
+
+/// The PC interface's collapsed row (WL Studio): the track's name beside its icon, and at its right end a light, lit while
+/// the channel sounds: a click mutes it.
+fn named(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    song: &mut Song,
+    row: TrackRow,
+    (kind, rect): (RowKind, Rect),
+    current: bool,
+    out: &mut Output,
+) {
+    let (m, c) = (cx.m, &cx.theme.colors);
+    let u = m.u(1.0);
+    let room = rect.with_min_x(rect.left() + CELL_W * u);
+    if room.width() < 2.0 * u {
+        return;
+    }
+    let ch = &mut song.channels[row.channel];
+    let text = c.text.to_color32();
+    let ink = text.gamma_multiply(if current { 1.0 } else { 0.75 });
+    let font = m.font_id(FontSize::Pt8);
+    let lamp = room.with_min_x(room.right() - 1.1 * u);
+    let label = room.with_max_x(lamp.left()).shrink2(vec2(0.3 * u, 0.0));
+    let name = match kind {
+        RowKind::Sub => ch.lanes[row.lane].label.as_str(),
+        _ => display_name(&ch.name, ch.kind),
+    };
+    let painter = ui.painter().clone();
+    if current && kind != RowKind::Sub {
+        painter.rect_filled(room, 0.0, Color32::from_white_alpha(14));
+    }
+    widgets::truncated(&painter, label, Align2::LEFT_CENTER, name, font, ink, 5);
+    if kind != RowKind::Primary {
+        return;
+    }
+    let id = control_id(row.channel, MUTE).with("light");
+    let hit = ui.interact(lamp, id, eframe::egui::Sense::click());
+    let on = !toggle_on(ch.params.0[2]);
+    let green = Color32::from_rgb(92, 214, 130);
+    let fill = if on { green } else { c.background.to_color32() };
+    painter.circle_filled(lamp.center(), 0.17 * u, fill);
+    if on {
+        painter.circle_filled(lamp.center(), 0.28 * u, green.gamma_multiply(0.18));
+    }
+    crate::ui::tooltip::tip(ui, lamp, "Mute", None);
+    if hit.clicked() {
+        let value = f32::from(u8::from(on));
+        ch.params.0[2] = value;
+        let target = AutomationTarget {
+            instance_id: 0,
+            param: 2,
+        };
+        out.changes.push((row.channel, target, value));
+    }
 }
 
 /// The row's name at c = 1: the channel's name, or its kind's default (`MASTER`, `AUX` for a send, else `CHANNEL`).

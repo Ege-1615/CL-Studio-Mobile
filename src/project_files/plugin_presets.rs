@@ -1,11 +1,11 @@
 //! The presets the plugins themselves bring, as files (WL Studio): `VSTS/<plugin>/Presets/<preset>.wlpreset` in the user
-//! folder, one for each of a plugin's programs, written once the plugin has run and told their names; and copies of the
-//! `.vstpreset` files its installer put where VST3 presets go. So the preset picker and the PC interface's browser list
-//! them as any other file, and the user can put `.vstpreset`, `.fxp` and `.fxb` files there.
+//! folder, one for each of a plugin's programs, written once the plugin has run and told their names; and the list of the
+//! files its maker keeps presets in ([`LIST`], [`super::preset_formats`]). So the preset picker and the PC interface's
+//! browser list them as any other file, and the user can put such files there.
 
 use std::path::{Path, PathBuf};
 
-use super::ProjectFiles;
+use super::{ProjectFiles, preset_formats};
 use crate::plugins::Presets;
 
 /// The user folder's folder of the plugins' presets, and each plugin's folder of them.
@@ -14,7 +14,20 @@ pub const PLUGIN_PRESETS: &str = "Presets";
 /// A plugin's own preset, by its number.
 pub const WLPRESET_EXT: &str = "wlpreset";
 /// What a plugin module's picker lists beside its own presets.
-pub const PLUGIN_EXTS: [&str; 5] = [super::PRESET_EXT, WLPRESET_EXT, "vstpreset", "fxp", "fxb"];
+pub const PLUGIN_EXTS: [&str; 9] = [
+    super::PRESET_EXT,
+    WLPRESET_EXT,
+    "vstpreset",
+    "fxp",
+    "fxb",
+    preset_formats::EXTS[0],
+    preset_formats::EXTS[1],
+    preset_formats::EXTS[2],
+    preset_formats::EXTS[3],
+];
+/// The list of the preset files a plugin's installer or the user put elsewhere, in the plugin's folder: shown as a
+/// folder of them ([`listed`]). A line for each: its place in that folder, a tab, where it is.
+pub const LIST: &str = "Installed.wlpresets";
 /// The first line of a [`WLPRESET_EXT`].
 const HEAD: &str = "WL Studio plugin preset";
 
@@ -47,16 +60,113 @@ pub fn read(bytes: &[u8]) -> Option<(String, usize)> {
 }
 
 /// The state in a preset file of a plugin's maker, as a plugin of `format` takes it: a `.vstpreset` as it is, what a
-/// `.fxp` or `.fxb` holds as FL Studio keeps a VST2 plugin's.
-pub fn state(format: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let kind = |magic: &[u8]| bytes.starts_with(magic);
-    match format {
-        "vst3" if kind(b"VST3") => Ok(bytes.to_vec()),
-        "vst2" if kind(b"CcnK") => {
-            fx(bytes).ok_or_else(|| "This kind of preset can't be read.".into())
-        }
-        _ => Err("The preset is for another kind of plugin.".into()),
+/// `.fxp` or `.fxb` holds as FL Studio keeps a VST2 plugin's, and any other in the state the plugin has `now`
+/// ([`preset_formats::adapted`]).
+pub fn state(
+    format: &str,
+    bytes: &[u8],
+    now: impl FnOnce() -> Option<Vec<u8>>,
+    like: impl FnOnce() -> Option<Vec<u8>>,
+) -> Result<Vec<u8>, String> {
+    if format == "vst3" && bytes.starts_with(b"VST3") {
+        return Ok(bytes.to_vec());
     }
+    if let Some(state) = (format == "vst2").then(|| fx(bytes)).flatten() {
+        return Ok(state);
+    }
+    let now = now().ok_or("The plugin is not running.")?;
+    preset_formats::adapted(format, &now, bytes, like)
+        .ok_or_else(|| "The preset is for another plugin, or of a kind that can't be read.".into())
+}
+
+/// The [`LIST`] `path` is or is in, and the rest of it.
+fn in_list(path: &Path) -> Option<(&Path, &Path)> {
+    let list = path.ancestors().find(|p| p.ends_with(LIST))?;
+    Some((list, path.strip_prefix(list).ok()?))
+}
+
+fn lines(list: &Path) -> Vec<(PathBuf, PathBuf)> {
+    let text = std::fs::read_to_string(list).unwrap_or_default();
+    let line = |l: &str| {
+        let (place, file) = l.split_once('\t')?;
+        Some((place.into(), file.into()))
+    };
+    text.lines().filter_map(line).collect()
+}
+
+/// What folder `folder` of a [`LIST`] holds, as (name, path, whether it is a folder); `None` for any other folder.
+pub fn listed(folder: &Path) -> Option<Vec<(String, PathBuf, bool)>> {
+    let (list, below) = in_list(folder)?;
+    let mut found: Vec<(String, PathBuf, bool)> = Vec::new();
+    for (place, _) in lines(list) {
+        let Ok(rest) = place.strip_prefix(below) else {
+            continue;
+        };
+        let mut parts = rest.iter();
+        let Some(first) = parts.next() else { continue };
+        let name = first.to_string_lossy().into_owned();
+        let deeper = parts.next().is_some();
+        // The list is in order.
+        if found
+            .last()
+            .is_none_or(|(n, _, f)| *n != name || *f != deeper)
+        {
+            found.push((name.clone(), folder.join(name), deeper));
+        }
+    }
+    Some(found)
+}
+
+/// The file that `path` in a [`LIST`] stands for.
+pub fn real(path: &Path) -> Option<PathBuf> {
+    let (list, below) = in_list(path)?;
+    let line = lines(list).into_iter().find(|(place, _)| place == below)?;
+    Some(line.1)
+}
+
+/// The preset a plugin's maker calls its default, beside `path` or above it: as new as the plugin
+/// ([`preset_formats::adapted`]).
+pub fn default_beside(path: &Path) -> Option<Vec<u8>> {
+    let path = real(path).unwrap_or_else(|| path.to_owned());
+    let folders = path.ancestors().skip(1).take(4);
+    let mut defaults = folders.map(|dir| dir.join("Default Setting.ffp"));
+    std::fs::read(defaults.find(|file| file.is_file())?).ok()
+}
+
+/// Looks for the preset files of `plugins` (their folder's name in `vsts`, their own and their maker's) in `bases` and
+/// writes each its [`LIST`]; whether one changed. It takes a while: not on the app's thread.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn list_installed(
+    vsts: &Path,
+    plugins: &[(String, String, String)],
+    bases: &[PathBuf],
+) -> bool {
+    let names: Vec<_> = (plugins.iter())
+        .map(|(_, name, vendor)| (name.clone(), vendor.clone()))
+        .collect();
+    let mut changed = false;
+    for ((folder, ..), found) in plugins.iter().zip(preset_formats::found(&names, bases)) {
+        let dir = vsts.join(file_name(folder)).join(PLUGIN_PRESETS);
+        let list = dir.join(LIST);
+        let line =
+            |f: &preset_formats::Found| Some(format!("{}\t{}\n", f.to.to_str()?, f.file.to_str()?));
+        // Not those in this folder itself.
+        let found = found.iter().filter(|f| !f.file.starts_with(vsts));
+        let text: String = found.filter_map(line).collect();
+        let held = std::fs::read_to_string(&list).unwrap_or_default();
+        if held == text {
+            continue;
+        }
+        changed = true;
+        let done = match text.is_empty() {
+            true => std::fs::remove_file(&list),
+            false => std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&list, text)),
+        };
+        if let Err(err) = done {
+            eprintln!("plugins: {}: {err}", list.display());
+        }
+    }
+    changed
 }
 
 /// An `.fxp` of param values, or an `.fxb` of the plugin's own chunk: everything in them is big-endian.
@@ -134,12 +244,6 @@ impl ProjectFiles {
         if let Err(err) = write(&dir, presets) {
             eprintln!("plugins: the presets of {}: {err}", presets.folder);
         }
-        for file in installed(&presets.vendor, &presets.name) {
-            let there = file.file_name().map(|name| dir.join(name));
-            if let Some(there) = there.filter(|t| !t.exists()) {
-                let _ = std::fs::copy(file, there);
-            }
-        }
         self.library_changed();
     }
 }
@@ -177,39 +281,6 @@ fn write(dir: &Path, presets: &Presets) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The `.vstpreset` files of plugin `name` of `vendor`, where a system keeps VST3 presets.
-#[cfg(not(target_arch = "wasm32"))]
-fn installed(vendor: &str, name: &str) -> Vec<PathBuf> {
-    let var = |v: &str| std::env::var_os(v).map(PathBuf::from);
-    let bases = [
-        var("USERPROFILE").map(|h| h.join("Documents/VST3 Presets")),
-        var("APPDATA").map(|h| h.join("VST3 Presets")),
-        var("PROGRAMDATA").map(|h| h.join("VST3 Presets")),
-        var("HOME").map(|h| h.join(".vst3/presets")),
-    ];
-    let mut found = Vec::new();
-    let mut folders: Vec<PathBuf> = (bases.into_iter().flatten())
-        .map(|base| base.join(file_name(vendor)).join(file_name(name)))
-        .collect();
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                folders.push(path);
-            } else if path
-                .extension()
-                .is_some_and(|e| e.eq_ignore_ascii_case("vstpreset"))
-            {
-                found.push(path);
-            }
-            if found.len() > 2000 {
-                return found;
-            }
-        }
-    }
-    found
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,11 +291,51 @@ mod tests {
         fxp.extend([0; 28]);
         fxp.extend(0.5f32.to_be_bytes());
         fxp.extend(1f32.to_be_bytes());
-        let state = state("vst2", &fxp).unwrap();
+        let state = state("vst2", &fxp, || None, || None).unwrap();
         assert_eq!(state[4], 4);
         assert_eq!(state[21..25], 2u32.to_le_bytes());
         assert_eq!(state[25..29], 0.5f32.to_le_bytes());
-        assert!(super::state("vst3", &fxp).is_err());
+        assert!(super::state("vst3", &fxp, || Some(b"VST3".to_vec()), || None).is_err());
+    }
+
+    #[test]
+    fn a_makers_presets_are_listed_as_a_folder() {
+        let dir = std::env::temp_dir().join(format!("wl-list-{}", std::process::id()));
+        let (vsts, docs) = (dir.join("VSTS"), dir.join("Documents"));
+        let files = ["Bright.ffp", "Drums/Kick.ffp", "Drums/Snare.ffp"];
+        for file in files {
+            let file = docs.join("FabFilter/Presets/Pro-Q 4").join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, b"FQ4p").unwrap();
+        }
+        let plugin = ["Pro-Q 4", "FabFilter Pro-Q 4", "FabFilter"].map(String::from);
+        let [folder, name, vendor] = plugin;
+        let plugins = [(folder, name, vendor)];
+        assert!(list_installed(&vsts, &plugins, std::slice::from_ref(&docs)));
+        assert!(!list_installed(
+            &vsts,
+            &plugins,
+            std::slice::from_ref(&docs)
+        ));
+        let list = vsts.join("Pro-Q 4").join(PLUGIN_PRESETS).join(LIST);
+        let names = |dir: &Path| -> Vec<(String, bool)> {
+            let listed = listed(dir).unwrap().into_iter();
+            listed.map(|(name, _, folder)| (name, folder)).collect()
+        };
+        let file = |n: &str, folder| (n.to_owned(), folder);
+        assert_eq!(
+            names(&list),
+            [file("Bright.ffp", false), file("Drums", true)]
+        );
+        let drums = list.join("Drums");
+        assert_eq!(
+            names(&drums),
+            [file("Kick.ffp", false), file("Snare.ffp", false)]
+        );
+        let kick = real(&drums.join("Kick.ffp")).unwrap();
+        assert_eq!(std::fs::read(kick).unwrap(), b"FQ4p");
+        assert!(listed(&docs).is_none() && real(&docs.join("Kick.ffp")).is_none());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

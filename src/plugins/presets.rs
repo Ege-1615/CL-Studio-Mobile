@@ -99,6 +99,17 @@ pub fn presets_of(folder: &str) -> bool {
     })
 }
 
+/// The state a running copy of `plugin` has now, else the one `plugin` was saved with.
+pub fn current_state(plugin: &PluginRef) -> Option<Vec<u8>> {
+    let running = with(|host| {
+        let uid = plugin.uid();
+        let live = host.live.values().filter(|h| h.uid == uid);
+        live.filter_map(|h| h.plugin.lock().ok()?.save_state())
+            .next()
+    });
+    running.or_else(|| Some(plugin.state.to_vec()).filter(|s| !s.is_empty()))
+}
+
 /// Preset `index` of plugin `uid`'s own for plugin module `module` on the channel with id `channel_id`, which runs it.
 /// The module's params follow ([`super::adopt_params`]).
 pub fn load_preset(

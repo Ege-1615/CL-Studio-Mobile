@@ -57,23 +57,30 @@ Windows version, and since 0.6.13, as an experiment, on 64-bit Android phones.
 
 <p align="center"><img src="assets/screenshots/wl-studio-pc.webp" width="100%" alt="The PC interface: toolbar, browser, playlist, and the piano roll, the mixer and the Channel Rack in windows"></p>
 
-- **Twenty plugins of WL Studio's own**, on every platform, under Add module > WL STUDIO PLUGINS: `WL Beat Bender` (time and
-  volume patterns: repeats, half speed, reverse, scratches, tape stops, gates and pumps), Red Drive, Shaper, Auto Pan, Deep
-  Flanger, Crusher, Multi Filter, Frequency Shifter, Pitch Shifter, Band Splitter, Bass Lifter, Band Delay, XY Effects, Amp
-  Rack and Utility, and the instruments Analog, FM, String, Additive and Drum Synth. A search for an FL Studio plugin's name
-  finds what does its job here.
-- **An FLP's own plugins are replaced by these:** Gross Beat comes with the project's own patterns, and Blood Overdrive,
-  WaveShaper, PanOMatic, Flangus, Effector, Pitch Shifter and DX10 with their settings. The others get ours at settings of
+- **26 plugins of WL Studio's own**, on every platform, under Add module > WL STUDIO PLUGINS: `WL OTT` (a three-band
+  compressor that pulls loud parts down and quiet ones up), `WL Beat Bender` (time and volume patterns: repeats, half speed,
+  reverse, scratches, tape stops, gates and pumps), Stage FX, Seven Band EQ, Exciter, Hyper Chorus, Retrigger, Red Drive, Shaper,
+  Auto Pan, Deep Flanger, Crusher, Multi Filter, Frequency Shifter, Pitch Shifter, Band Splitter, Bass Lifter, Band Delay, Amp
+  Rack and Utility, and the instruments Acid Bass, Analog, FM, String, Additive and Drum Synth. A search for an FL Studio
+  plugin's name finds what does its job here.
+- **An FLP's own plugins are replaced by these:** Gross Beat comes with the project's own patterns, and Effector, Blood
+  Overdrive, WaveShaper, PanOMatic, Flangus, Pitch Shifter and DX10 with their settings. The others get ours at settings of
   its own, and the summary says so: FL's stay in a form that can't be read. None is a copy, so they sound alike, not the same.
+- **Plugins an FLP needs and you don't have:** an instrument becomes a DW Sampler channel with the closest bundled sound (a
+  drum machine becomes a drum kit), and a missing OTT, Pro-Q 3 or 4 or Pro-L 2 becomes ours with the project's settings.
+- **An FLP's mixer:** each insert opens as a send channel with its effects, once, instead of a copy on every channel. Heavy
+  projects need much less memory, open behind a progress screen, and one that can't be read no longer closes the app.
 - **Master pitch:** a knob beside the master's pan in the mixer and in the PC toolbar, an octave each way. Its menu's `Add
   automation track`, or the master track's `Add Pitch track`, moves it over the song. An FLP's main pitch and its automation
   clips come along, and so do the clips that move a mixer slot's mix, switch or plugin, or an insert's fader.
 - **Reverse:** an audio clip's `More...` > `Reverse`, and `Reverse sample` in a DW Sampler channel's track menu. A sample
   reversed in an FLP plays reversed.
-- **Plugin presets:** each plugin has a folder `VSTS/<plugin>/Presets` in the user folder, which lists the presets it tells
-  the app of; put its `.vstpreset`, `.fxp` or `.fxb` files there too. The PC browser shows them under `VSTS` (a double click
-  adds the plugin with the preset), and on both interfaces the preset name on the plugin's card opens them. A plugin that
-  keeps its presets to its own window can't list them.
+- **Plugin presets:** the presets a plugin's maker installed on the computer (FabFilter, Valhalla, Vital, Surge XT, and every
+  maker with `.vstpreset` files) are listed under `VSTS/<plugin>/Presets/Installed`, beside the ones the plugin tells the app
+  of. Put your own `.vstpreset`, `.fxp`, `.fxb`, `.ffp`, `.vpreset` or `.vital` files in `VSTS/<plugin>/Presets`; on a phone, copy
+  the maker's folder there. The PC browser shows them under `VSTS` (a double click adds the plugin with the preset), and on
+  both interfaces the preset name on the plugin's card opens them. Kontakt, Kilohearts and other makers with a file type of
+  their own still show theirs only in the plugin's window.
 - **DWP creator:** `+` > `DWP creator` makes a `.dwp` instrument of your own samples: the notes in the file names (`Pad_C4.wav`)
   set the keys, and files without a note take a key each.
 - **Windows plugins on the phone (experimental):** on a 64-bit Android phone, Main menu > SETTINGS > `Windows plugin
@@ -93,9 +100,10 @@ Windows version, and since 0.6.13, as an experiment, on 64-bit Android phones.
 - **Several folders at once:** plugin folders and library folders take any number in one go, and each can be removed by itself.
 - **Time stretch:** tap an audio clip, `More...` > `Time stretch...`: its length by percent, half, double or to a number of
   bars, and its pitch, each without the other.
-- **Two interfaces:** Main menu > SETTINGS > `Interface:` picks `Mobile` (the one so far, unchanged) or `PC`: a toolbar with
-  menus, a file browser, and the playlist with the Channel Rack, the mixer and the piano roll in windows you move, size and
-  close.
+- **Two interfaces:** Main menu > SETTINGS > `Interface:` picks `Mobile` or `PC`: a toolbar with menus, a hint panel and a
+  CLIP/SONG switch, a file browser, and the playlist with the Channel Rack, the piano roll and a mixer with narrow strips, meters
+  and ten effect slots, in windows you move, size and close. `F5` playlist, `F6` Channel Rack, `F7` piano roll, `F9` mixer, `Alt+F8`
+  browser. OPTIONS > `Blue-gray look` changes the colours.
 - **Turkish and Spanish:** SETTINGS > the language list has Türkçe and Español. Some screens still show English words.
 - **Only this clip's notes:** the piano roll no longer shows other clips' notes behind yours. SETTINGS >
   `Show notes of other clips` brings them back.

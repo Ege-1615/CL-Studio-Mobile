@@ -10,6 +10,7 @@
 
 pub mod browser;
 pub mod channels;
+pub mod mixer;
 pub mod toolbar;
 
 use eframe::egui::{
@@ -59,7 +60,7 @@ impl Window {
     fn least(self) -> Vec2 {
         match self {
             Self::Channels => vec2(14.0, 4.5),
-            Self::Mixer => vec2(9.0, 9.0),
+            Self::Mixer => vec2(9.0, 10.0),
             Self::Editor => vec2(16.0, 8.0),
         }
     }
@@ -105,6 +106,7 @@ pub struct Pc {
     drag: Option<(Window, [i8; 2], Rect, Pos2)>,
     pub browser: browser::Browser,
     pub channels: channels::Channels,
+    pub mixer: mixer::Mixer,
     pub menu: Option<(toolbar::Menu, Pos2)>,
 }
 
@@ -124,6 +126,7 @@ impl Default for Pc {
             drag: None,
             browser: browser::Browser::default(),
             channels: channels::Channels::default(),
+            mixer: mixer::Mixer::default(),
             menu: None,
         }
     }
@@ -181,6 +184,26 @@ impl Pc {
         let raised = *open && top != Some(window);
         *open = !*open || raised;
         self.raise(window);
+    }
+
+    /// The desktop studios' keys: F5 the playlist alone, F6 the Channel Rack, F9 the mixer, Alt+F8 the browser; F7, the
+    /// piano roll, is the caller's (`true`).
+    pub fn keys(&mut self, ctx: &eframe::egui::Context) -> bool {
+        use eframe::egui::{Key, Modifiers};
+        let pressed = |key, with| ctx.input_mut(|i| i.consume_key(with, key));
+        if pressed(Key::F5, Modifiers::NONE) {
+            (self.channels_open, self.mixer_open) = (false, false);
+        }
+        if pressed(Key::F6, Modifiers::NONE) {
+            self.toggle(Window::Channels);
+        }
+        if pressed(Key::F9, Modifiers::NONE) {
+            self.toggle(Window::Mixer);
+        }
+        if pressed(Key::F8, Modifiers::ALT) {
+            self.browser_open = !self.browser_open;
+        }
+        pressed(Key::F7, Modifiers::NONE)
     }
 
     /// The topmost window as last drawn.

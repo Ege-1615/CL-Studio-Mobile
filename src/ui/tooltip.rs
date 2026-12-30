@@ -114,6 +114,14 @@ fn under(tips: &[Tip], at: Pos2) -> Option<&Tip> {
         .min_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
 }
 
+/// The label of the control under the pointer as the last frame named it, at once: the PC interface's hint (WL Studio).
+pub fn hint(ctx: &Context) -> Option<&'static str> {
+    let at = ctx.input(|i| i.pointer.latest_pos())?;
+    let named = ctx.data(|d| d.get_temp::<Named>(named_id()))?;
+    let last = named.0 + 1 >= ctx.cumulative_frame_nr();
+    under(&named.1, at).filter(|_| last).map(|tip| tip.label)
+}
+
 /// Draws the tooltip of the control under the pointer, if it is due. Call it once a frame, after every control drew.
 pub fn show(ctx: &Context, cx: &UiCtx) {
     if cfg!(mobile) {

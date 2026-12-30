@@ -447,6 +447,7 @@ impl HoneydewApp {
         // Samples past the memory limit stream from the user and content folders (not in tests' rigs).
         let disk = sample_cache::disk_locator(&app.files);
         app.audio.samples.set_disk(disk);
+        app.files.background = cfg!(not(target_arch = "wasm32"));
         // The library folders (Honeydew change, #144), before the last song reads its samples.
         let (user, added) = (app.files.user_dir(), app.settings.all_library_folders());
         crate::ui::main_menu::library::set_library_folders(user, &added);
@@ -876,6 +877,10 @@ impl HoneydewApp {
                 // Real-time safe: the playing engine holds its own `Arc`s, and a retired engine is dropped on this
                 // thread.
                 self.audio.samples = self.audio.samples.emptied();
+                #[cfg(not(target_arch = "wasm32"))]
+                if let Some(decoded) = self.files.take_decoded() {
+                    self.audio.samples.absorb(decoded);
+                }
                 // The old song's plugins go; the new one's start with its engine.
                 crate::plugins::song_replaced();
                 // A fresh engine and the missing check; on the web once the bundled sounds are in (`app/bundle_wait.rs`).
@@ -1162,6 +1167,23 @@ impl HoneydewApp {
         self.rebuild_as(at, Handover::Preview { seek });
     }
 
+    /// The loading screen while a project is read on a worker (WL Studio).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn opening_screen(&mut self, ctx: &egui::Context) {
+        const TITLE: &str = "Opening the project...";
+        let ours = |o: &Overlay| matches!(o, Overlay::Busy { title } if title == TITLE);
+        let shown = self.nav.overlays.iter().any(ours);
+        match self.files.opening_behind() {
+            true if !shown => {
+                let title = TITLE.into();
+                self.navigate(Nav::Open(Overlay::Busy { title }));
+            }
+            true => ctx.request_repaint_after(std::time::Duration::from_millis(80)),
+            false if shown => self.nav.overlays.retain(|o| !ours(o)),
+            false => {}
+        }
+    }
+
     /// Open / save , after the screens: the shortcuts while no Save dialog or message is open, the
     /// newer-version answer, finished file requests, and the overlays they ask for. An opened song replaces the
     /// current one.
@@ -1188,6 +1210,8 @@ impl HoneydewApp {
             self.song = song;
             self.song_replaced(ctx);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.opening_screen(ctx);
         self.settings.import_notice_accepted = self.files.import_accepted;
         // The render message's `Open My Tracks` (#72): SONGS on the render.
         if let Some(render) = self.files.take_open_tracks() {
@@ -2628,8 +2652,13 @@ impl HoneydewApp {
                                 ));
                             }
                             Window::Mixer => {
+                                let covered = app.covered;
+                                let screen = &mut self.main_screen;
+                                let state = &mut self.pc.mixer;
                                 focus::container(ui, keys(focus::MIXER, first), inner, |ui| {
-                                    navs.extend(self.slots.view(View::Mixer, ui, &mut app));
+                                    navs.extend(pc::mixer::show(
+                                        state, ui, &mut app, screen, inner, covered,
+                                    ));
                                 });
                             }
                             Window::Editor => {
@@ -2859,6 +2888,21 @@ impl HoneydewApp {
             self.live_key(key);
         }
         // The keymap's global actions, after the screens' own keys (`app/keys.rs`).
+        self.main_screen.pc = self.settings.pc_interface;
+        if self.settings.pc_interface
+            && !ctx.wants_keyboard_input()
+            && !crate::ui::modal_open(ctx)
+            && self.pc.keys(ctx)
+        {
+            // F7: the piano roll of the current clip, or away with it.
+            match self.nav.view {
+                View::Playlist | View::Mixer => {
+                    navs.push(Nav::Edit(self.selected_channel));
+                    self.pc.raise(Window::Editor);
+                }
+                _ => navs.push(Nav::Collapse),
+            }
+        }
         self.global_keys(ctx, &mut actions.rewind, &mut navs);
         // After the screens: a focused text field keeps its own Ctrl+Z.
         let step = actions.step.or_else(|| history::shortcut(ctx));

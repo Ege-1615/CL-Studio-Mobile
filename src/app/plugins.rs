@@ -25,6 +25,10 @@ const UNFINISHED_TAG: &str = "unfinished song";
 #[cfg(not(target_arch = "wasm32"))]
 const SETUP_TAG: &str = "plugin setup";
 
+/// The worker of [`HoneydewApp::list_plugin_presets`] found new ones.
+#[cfg(not(target_arch = "wasm32"))]
+static PRESETS_LISTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 impl HoneydewApp {
     /// At the start: the cached scan, and a background scan of new and changed plugin files.
     pub(super) fn start_plugins(&mut self, ctx: &egui::Context) {
@@ -46,8 +50,36 @@ impl HoneydewApp {
             if !folders.is_empty() {
                 let folders = folders.iter().map(String::as_str);
                 self.files.make_plugin_folders(folders);
+                self.list_plugin_presets();
             }
         }
+    }
+
+    /// Looks on a worker for the preset files the plugins' makers keep in folders of their own (WL Studio), which the
+    /// plugins' folders then list.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn list_plugin_presets(&mut self) {
+        use crate::project_files::{plugin_presets, preset_formats};
+        let Some(vsts) = self.files.vsts_dir().filter(|_| !cfg!(test)) else {
+            return;
+        };
+        let plugins: Vec<_> = (plugins::available().iter())
+            .filter(|p| {
+                crate::plugins::builtin::all()
+                    .iter()
+                    .all(|b| b.uid != p.uid)
+            })
+            .map(|p| (plugins::folder(p), p.name.clone(), p.vendor.clone()))
+            .collect();
+        // `Documents`, wherever the system has it: the user folder's.
+        let documents = vsts.parent().and_then(|user| user.parent());
+        let mut bases = preset_formats::bases(documents.map(Into::into));
+        bases.extend(self.settings.plugin_folders.iter().map(Into::into));
+        std::thread::spawn(move || {
+            if plugin_presets::list_installed(&vsts, &plugins, &bases) {
+                PRESETS_LISTED.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
     }
 
     /// Every frame, early: the scan's result kept, the instances matched to the song, the plugins' own param changes
@@ -59,6 +91,10 @@ impl HoneydewApp {
             storage.set_string(plugins::CACHE_KEY, plugins::cache_json());
             self.settings_unflushed = true;
             self.plugin_folders();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if PRESETS_LISTED.swap(false, std::sync::atomic::Ordering::Relaxed) {
+            self.files.library_changed();
         }
         #[cfg(not(target_arch = "wasm32"))]
         for presets in plugins::take_presets() {
@@ -222,6 +258,9 @@ impl HoneydewApp {
     pub(super) fn plugins_load(&mut self, ctx: &egui::Context, m: &Metrics, tick: u64) {
         self.unfinished_answer(ctx);
         let Some((done, all, next)) = plugins::loading() else {
+            if self.files.take_from_flp() {
+                self.stand_in_for_missing(tick);
+            }
             if std::mem::take(&mut self.plugins_loading) {
                 self.settings.interrupted_loading = false;
                 self.rebuild_as(tick, Handover::Edit);
@@ -253,6 +292,49 @@ impl HoneydewApp {
             plugins::load_next();
         }
         ctx.request_repaint();
+    }
+
+    /// Once an FLP's plugins are in (WL Studio): a channel whose plugin is not here, or did not start, plays a DW Sampler of
+    /// the closest sound instead of nothing. A song of our own keeps such a plugin and its settings, for where it runs.
+    fn stand_in_for_missing(&mut self, tick: u64) {
+        // Without sound nothing started them yet.
+        plugins::sync(&self.song);
+        let mut lines = Vec::new();
+        for (id, instance) in plugins::silent_instruments(&self.song) {
+            let Some(index) = self.song.channels.iter().position(|c| c.id == id) else {
+                continue;
+            };
+            let channel = &self.song.channels[index];
+            let module = channel.rack.get(instance);
+            let Some(plugin) = module.and_then(|m| m.file.plugin.as_deref()) else {
+                continue;
+            };
+            let (name, plugin) = (channel.name.clone(), plugin.name.clone());
+            let names = [name.as_str(), plugin.as_str()];
+            let sound = crate::smf::gm::stand_in_notes(
+                &mut self.song,
+                index,
+                &names,
+                Some(&plugin),
+                self.files.factory,
+            );
+            lines.push(format!("{name}: {plugin} replaced by {sound}"));
+        }
+        if lines.is_empty() {
+            return;
+        }
+        let more = lines.len().saturating_sub(8);
+        lines.truncate(8);
+        if more > 0 {
+            lines.push(format!("and {more} more"));
+        }
+        self.song_edited(SongEdit::Final, tick);
+        self.navigate(Nav::Open(Overlay::Message {
+            tag: NOTICE_TAG,
+            lines,
+            confirm: None,
+            extra: None,
+        }));
     }
 
     /// Asks whether to open `last`, whose opening did not end last time (the app was closed or went down in it).

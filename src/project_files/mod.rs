@@ -42,6 +42,7 @@ mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use native::share;
 pub mod plugin_presets;
+pub mod preset_formats;
 mod presets;
 pub use presets::{
     CHORD_SETS_FOLDER, CHORDS_EXT, DRUMSET_EXT, DRUMSETS_FOLDER, FLGSYNTH_EXT, FLMS_EXT,
@@ -372,8 +373,34 @@ pub trait FileProvider {
     }
 }
 
+/// The provider of a worker's files: it asks for nothing.
+#[cfg(not(target_arch = "wasm32"))]
+struct Nowhere;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FileProvider for Nowhere {
+    fn open(&mut self, _: &'static [&'static str]) {}
+    fn save(&mut self, _: &Path, _: bool, _: Vec<u8>) {}
+    fn poll(&mut self) -> Option<FileEvent> {
+        None
+    }
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+}
+
 /// Open / save state: the song's file, the Save dialog and the message popup.
 pub struct ProjectFiles {
+    /// FL Studio projects open on a worker ([`Self::open_behind`]): the app's do, a test's rig waits for them.
+    pub background: bool,
+    /// This is that worker's.
+    worker: bool,
+    /// An FLP was opened ([`Self::take_from_flp`]).
+    from_flp: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    behind: Option<std::sync::mpsc::Receiver<flp::Behind>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    decoded: Option<crate::sample_cache::SampleCache>,
     pub codec: Codec,
     provider: Box<dyn FileProvider>,
     /// The songs SONGS lists.
@@ -609,6 +636,13 @@ impl ProjectFiles {
             drop_waiting: None,
             theme_pick: None,
             theme_export: false,
+            background: false,
+            worker: false,
+            from_flp: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            behind: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            decoded: None,
         }
     }
 
@@ -1141,6 +1175,10 @@ impl ProjectFiles {
     /// Handles the finished requests. Returns the song opened, if any; a save renames `song` after its file.
     fn poll(&mut self, song: &mut Song) -> Option<Song> {
         let mut opened = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(read) = self.take_behind() {
+            opened = Some(read);
+        }
         while let Some(event) = self.provider.poll() {
             match event {
                 event if self.is_preset_event(&event) => self.preset_done(event, song),
@@ -1234,7 +1272,12 @@ impl ProjectFiles {
         let mut entries = match file_kind(&path) {
             Some(FileKind::Song | FileKind::Template) => None,
             Some(FileKind::Midi) => return self.open_midi(&path, &bytes),
-            Some(FileKind::Flp) => return self.open_flp(&path, &bytes, None),
+            #[cfg(not(target_arch = "wasm32"))]
+            Some(FileKind::Flp) if self.background => {
+                self.open_behind(path, bytes, None);
+                return None;
+            }
+            Some(FileKind::Flp) => return self.open_flp(&path, bytes.into(), None),
             Some(FileKind::Archive) => Some(self.unzip_file(&path, &bytes)?),
             // By its name, as `native::open_path` checks it: a hidden folder above a pick is no archive junk.
             None if samples::import_folder(Path::new(path.file_name().unwrap_or_default()))
@@ -1266,11 +1309,16 @@ impl ProjectFiles {
             let flp = |e: &&Entry| file_kind(Path::new(&e.path)) == Some(FileKind::Flp);
             let mut projects = all.iter().filter(flp);
             if let (Some(project), None) = (projects.next(), projects.next()) {
-                let project = self.data_of(project);
+                let project = self.data_of(project).map(Cow::into_owned);
                 let project = project
                     .map_err(|err| self.fail(DECOMPRESS_FAILED, err))
                     .ok()?;
-                return self.open_flp(&path, &project, Some(all));
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.background {
+                    self.open_behind(path, project, entries.take());
+                    return None;
+                }
+                return self.open_flp(&path, project.into(), Some(all));
             }
         }
         if let Some(entries) = entries.take_if(|all| archive::the_song(all).is_none()) {

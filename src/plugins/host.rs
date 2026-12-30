@@ -336,7 +336,41 @@ pub fn available() -> Vec<Available> {
 
 /// Whether the plugin `plugin` names is installed (by format and id, else by name, as a song's module finds it).
 pub fn installed(plugin: &PluginRef) -> bool {
-    with(|host| host.find(plugin).is_some())
+    LISTED.with_borrow(|listed| match listed {
+        // As [`Host::find`] finds them.
+        Some(listed) => {
+            builtin::of(plugin).is_some()
+                || listed.iter().any(|p| {
+                    let id = !plugin.id.is_empty() && p.id.eq_ignore_ascii_case(&plugin.id);
+                    p.format == plugin.format && (id || p.name == plugin.name)
+                })
+        }
+        None => with(|host| host.find(plugin).is_some()),
+    })
+}
+
+thread_local! {
+    /// The plugins installed, on a thread that is not the app's, whose host has none.
+    static LISTED: RefCell<Option<Vec<PluginRef>>> = const { RefCell::new(None) };
+}
+
+/// The third-party plugins installed, for another thread to know ([`know`]).
+pub fn listed() -> Vec<PluginRef> {
+    with(|host| {
+        let theirs = host.entries.iter().filter(|e| !e.builtin);
+        let plugins = theirs.map(|e| PluginRef {
+            format: e.desc.format.as_str().into(),
+            id: e.desc.id.clone(),
+            name: e.desc.name.clone(),
+            ..PluginRef::default()
+        });
+        plugins.collect()
+    })
+}
+
+/// [`installed`] on this thread answers by `listed` from now on.
+pub fn know(listed: Vec<PluginRef>) {
+    LISTED.set(Some(listed));
 }
 
 #[cfg(plugin_host)]
@@ -711,7 +745,7 @@ pub fn sync(song: &Song) {
                 if let Some(plugin) = stepped {
                     if host.load.skip {
                         let why = format!(
-                            "{} was not loaded: open the project again to load it.",
+                            "{} {LEFT_OUT}: open the project again to load it.",
                             plugin.name
                         );
                         host.failed.insert(key, why);
@@ -778,6 +812,28 @@ pub fn loading() -> Option<(usize, usize, String)> {
 /// The next [`sync`] may start the plugin [`loading`] named.
 pub fn load_next() {
     with(|host| host.load.turn = true);
+}
+
+/// Why a plugin that the loading screen's X left out plays nothing.
+const LEFT_OUT: &str = "was not loaded";
+
+/// The instrument plugins of the song that are not here or did not start, as (channel id, instance id).
+pub fn silent_instruments(song: &Song) -> Vec<(i32, i32)> {
+    with(|host| {
+        let modules = song.channels.iter().flat_map(|c| {
+            let instruments = |m: &&ModuleInstance| m.type_id == PLUGIN_INSTRUMENT;
+            let modules = c.rack.modules.iter().filter(instruments);
+            modules.map(|m| (c.id, m.instance_id))
+        });
+        modules
+            // One the user left out is no missing one.
+            .filter(|key| {
+                host.failed
+                    .get(key)
+                    .is_some_and(|why| !why.contains(LEFT_OUT))
+            })
+            .collect()
+    })
 }
 
 /// The plugins not started yet stay out until the song is opened again.

@@ -517,3 +517,19 @@ Pick a folder of audio files|Ses dosyalarının olduğu klasörü seç|Elige una
 Use every sound in this folder|Bu klasördeki bütün sesleri kullan|Usar todos los sonidos de esta carpeta
 Double-click: adds the plugin with this preset.|Çift tıkla: plugin bu preset ile eklenir.|Doble clic: añade el plugin con este preset.
 The plugin is not installed.|Plugin yüklü değil.|El plugin no está instalado.
+Opening the project...|Proje açılıyor...|Abriendo el proyecto...
+Piano roll (F7)|Piano roll (F7)|Piano roll (F7)
+Channel Rack (F6)|Kanal Rafı (F6)|Channel Rack (F6)
+Mixer (F9)|Mikser (F9)|Mezclador (F9)
+Browser (Alt+F8)|Tarayıcı (Alt+F8)|Explorador (Alt+F8)
+Add an effect|Efekt ekle|Añadir un efecto
+Open the plugin|Plugini aç|Abrir el plugin
+On / off|Aç / kapat|Activar / desactivar
+Mix|Karışım|Mezcla
+Where it plays to|Sesin gittiği yer|A dónde va el sonido
+Speakers|Hoparlör|Altavoces
+Mute (right click: solo)|Sustur (sağ tık: solo)|Silenciar (clic derecho: solo)
+CLIP|KLİP|CLIP
+Play the clip or the song|Klibi ya da şarkıyı çal|Reproducir el clip o la canción
+Main volume|Ana ses|Volumen principal
+Blue-gray look|Mavi-gri görünüm|Aspecto gris azulado

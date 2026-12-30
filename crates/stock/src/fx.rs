@@ -1,5 +1,5 @@
 //! The effects: drive, wave shaping, moving pan, flanging, crushing, filtering, frequency and pitch shifting, band tools,
-//! an XY pad's worth of effects, a guitar rig and a utility.
+//! a guitar rig and a utility.
 
 use std::f32::consts::{PI, TAU};
 
@@ -15,18 +15,18 @@ use crate::plugin::{Engine, Song, param};
 use crate::unit::Unit;
 
 /// Setting value `v` of `0..=top` as 0…1.
-fn part(v: i32, top: i32) -> f32 {
+pub(crate) fn part(v: i32, top: i32) -> f32 {
     v as f32 / top as f32
 }
 
 /// A percent setting.
-fn pct(v: i32) -> f32 {
+pub(crate) fn pct(v: i32) -> f32 {
     v as f32 / 100.0
 }
 
-const PCT: (i32, i32) = (0, 100);
-const TWO: (i32, i32) = (-100, 100);
-const OFF_ON: Unit = Unit::Names(&["Off", "On"]);
+pub(crate) const PCT: (i32, i32) = (0, 100);
+pub(crate) const TWO: (i32, i32) = (-100, 100);
+pub(crate) const OFF_ON: Unit = Unit::Names(&["Off", "On"]);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Red Drive
@@ -861,244 +861,6 @@ impl Engine for BandDelay {
             }
             *l = *l * dry + out[0] * wet;
             *r = *r * dry + out[1] * wet;
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// XY Effects
-
-crate::stock! {
-    xy_effects, "WL XY Effects", "XY EFFECTS", "org.wlstudio.xy-effects",
-    "WL Studio: twelve effects on two knobs, moved by an LFO on the beat",
-    instrument: false, columns: 4, top: 0.0,
-    version: Some(1), fields: &[], tail: &[], blank: None, display: None,
-    table: [
-        param("effect", "Effect", "EFFECT", (0, 11), 4, Unit::Names(&[
-            "Distort", "Lo-fi", "Flanger", "Phaser", "Filter", "Delay", "Reverb", "Stereo", "Gate",
-            "Grain", "Vowels", "Ring"])),
-        param("x", "X", "X", (0, 1000), 500, Unit::Percent),
-        param("y", "Y", "Y", (0, 1000), 300, Unit::Percent),
-        param("wet", "Mix", "MIX", PCT, 100, Unit::Percent),
-        param("rate", "Beats a cycle", "TEMPO", (0, 6), 3, Unit::Names(&["8", "4", "2", "1", "1/2", "1/4", "1/8"])),
-        param("shape", "LFO shape", "SHAPE", (0, 2), 0, Unit::Names(&["Sine", "Saw", "Square"])),
-        param("x_mod", "LFO on X", "X MOD", TWO, 0, Unit::Int("%")),
-        param("y_mod", "LFO on Y", "Y MOD", TWO, 0, Unit::Int("%")),
-        param("gain_in", "Gain before", "GAIN IN", (-240, 240), 0, Unit::Over(10.0, "dB")),
-        param("gain_out", "Gain after", "GAIN OUT", (-240, 240), 0, Unit::Over(10.0, "dB")),
-    ],
-    engine: |rate| Box::new(XyEffects::new(rate)),
-}
-
-struct XyEffects {
-    rate: f32,
-    v: [i32; 10],
-    phase: f64,
-    xy: [Smooth; 2],
-    lines: [Line; 2],
-    reverb: Reverb,
-    filters: [[Svf; 3]; 2],
-    allpass: [[f32; 6]; 2],
-    back: [f32; 2],
-    held: [f32; 2],
-    turn: f32,
-    gate: f32,
-}
-
-impl XyEffects {
-    fn new(rate: f32) -> Self {
-        Self {
-            rate,
-            v: [0; 10],
-            phase: 0.0,
-            xy: [Smooth::default(); 2],
-            lines: [
-                Line::new((2.0 * rate) as usize),
-                Line::new((2.0 * rate) as usize),
-            ],
-            reverb: Reverb::new(rate),
-            filters: Default::default(),
-            allpass: Default::default(),
-            back: [0.0; 2],
-            held: [0.0; 2],
-            turn: 0.0,
-            gate: 1.0,
-        }
-    }
-
-    /// The effect on one frame, at `x` and `y`, `cycle` of the way through the tempo's cycle of `period` frames.
-    fn frame(&mut self, input: [f32; 2], x: f32, y: f32, cycle: f32, period: f32) -> [f32; 2] {
-        let rate = self.rate;
-        match self.v[0] {
-            0 => {
-                let drive = ratio(x, 1.0, 200.0);
-                let mut out = [0.0; 2];
-                for (k, out) in out.iter_mut().enumerate() {
-                    self.filters[k][0].set(ratio(y, 400.0, 20_000.0), 0.2, 0.0, rate);
-                    let hot = soft(input[k] * drive) / drive.powf(0.35).max(1.0);
-                    *out = self.filters[k][0].next(hot, Mode::Low);
-                }
-                out
-            }
-            1 => {
-                self.turn += ratio(1.0 - y, 600.0, rate) / rate;
-                if self.turn >= 1.0 {
-                    self.turn = self.turn.fract();
-                    let steps = (1.0 + 13.0 * (1.0 - x)).exp2();
-                    self.held = input.map(|s| (s * steps).round() / steps);
-                }
-                self.held
-            }
-            2 => {
-                self.turn = (self.turn + 0.25 / rate).fract();
-                std::array::from_fn(|k| {
-                    let sweep = 0.5 + 0.5 * (TAU * (self.turn + 0.25 * k as f32)).sin();
-                    let back = self.lines[k].read((0.0005 + 0.008 * x * sweep) * rate);
-                    self.lines[k].push(input[k] + back * 0.95 * y);
-                    0.7 * (input[k] + back)
-                })
-            }
-            3 => {
-                self.turn = (self.turn + 0.4 / rate).fract();
-                std::array::from_fn(|k| {
-                    let sweep = 0.5 + 0.5 * (TAU * (self.turn + 0.25 * k as f32)).sin();
-                    let g = (PI * ratio(sweep * (0.2 + 0.8 * x), 150.0, 6000.0) / rate).tan();
-                    let a = (g - 1.0) / (g + 1.0);
-                    let mut s = input[k] + self.back[k] * 0.9 * y;
-                    for z in &mut self.allpass[k] {
-                        let out = a * s + *z;
-                        *z = s - a * out;
-                        s = out;
-                    }
-                    self.back[k] = s;
-                    0.7 * (input[k] + s)
-                })
-            }
-            4 => {
-                let (freq, mode) = match x {
-                    ..0.5 => (ratio(2.0 * x, 60.0, 20_000.0), Mode::Low),
-                    _ => (ratio(2.0 * x - 1.0, 20.0, 10_000.0), Mode::High),
-                };
-                std::array::from_fn(|k| {
-                    if x > 0.495 && x < 0.505 {
-                        return input[k];
-                    }
-                    self.filters[k][0].set(freq, 0.95 * y, 0.0, rate);
-                    self.filters[k][0].next(input[k], mode)
-                })
-            }
-            5 => std::array::from_fn(|k| {
-                let echo = self.lines[k].read((0.75 * period).min(1.9 * rate));
-                self.filters[k][0].set(ratio(y, 300.0, 18_000.0), 0.2, 0.0, rate);
-                let kept = self.filters[k][0].next(echo, Mode::Low);
-                self.lines[k].push(input[k] + kept * 0.95 * x);
-                input[k] + kept
-            }),
-            6 => {
-                let (l, r) = self.reverb.next(input[0], input[1], 0.6 + 0.38 * x, 0.4);
-                [input[0] + l * y, input[1] + r * y]
-            }
-            7 => {
-                let pan = 2.0 * x - 1.0;
-                let input = [
-                    input[0] * (1.0 - pan).min(1.0),
-                    input[1] * (1.0 + pan).min(1.0),
-                ];
-                self.lines[0].push(input[0]);
-                self.lines[1].push(input[1]);
-                let late = |k: usize| self.lines[k].read(0.0006 * rate + 0.012 * y * rate);
-                [input[0] - 0.6 * y * late(1), input[1] - 0.6 * y * late(0)]
-            }
-            8 => {
-                // Open at the start of each cycle, closing over X, down to 1 - Y.
-                let to = (1.0 - cycle / (0.05 + 0.95 * x)).max(0.0).min(1.0);
-                self.gate += (1.0 - y + y * to - self.gate) * 0.02;
-                input.map(|s| s * self.gate)
-            }
-            9 => {
-                // The piece the cycle started with, over and over at an eighth of it.
-                self.lines[0].push(input[0]);
-                self.lines[1].push(input[1]);
-                let piece = (period / 8.0).max(64.0);
-                let back = (cycle * period / piece).floor() * piece;
-                let at = (cycle * period % piece) / piece;
-                let edge = (at.min(1.0 - at) * 40.0).min(1.0);
-                std::array::from_fn(|k| self.lines[k].read(back.min(1.9 * rate)) * edge)
-            }
-            10 => {
-                const VOWELS: [[f32; 3]; 5] = [
-                    [730.0, 1090.0, 2440.0],
-                    [530.0, 1840.0, 2480.0],
-                    [270.0, 2290.0, 3010.0],
-                    [570.0, 840.0, 2410.0],
-                    [300.0, 870.0, 2240.0],
-                ];
-                let at = x * 3.999;
-                let (i, t) = (at as usize, at.fract());
-                let throat = 0.7 + 0.6 * y;
-                std::array::from_fn(|k| {
-                    (0..3)
-                        .map(|f| {
-                            let freq = VOWELS[i][f] + (VOWELS[i + 1][f] - VOWELS[i][f]) * t;
-                            self.filters[k][f].set(freq * throat, 0.93, 0.0, rate);
-                            let band = self.filters[k][f].next(input[k], Mode::Band);
-                            band * [2.2, 1.6, 1.0][f]
-                        })
-                        .sum()
-                })
-            }
-            _ => {
-                self.turn = (self.turn + ratio(x, 20.0, 5000.0) / rate).fract();
-                let turn = (TAU * self.turn).sin();
-                input.map(|s| s * turn)
-            }
-        }
-    }
-}
-
-impl Engine for XyEffects {
-    fn set(&mut self, v: &[i32]) {
-        if v[0] != self.v[0] {
-            // The next effect starts with nothing of the last.
-            self.reset();
-        }
-        self.v.copy_from_slice(v);
-        self.xy = self.xy.map(|s| Smooth::new(s.now, 8.0, self.rate));
-    }
-
-    fn reset(&mut self) {
-        self.lines.iter_mut().for_each(Line::clear);
-        self.reverb.clear();
-        self.filters = Default::default();
-        self.allpass = Default::default();
-        (self.back, self.held, self.turn, self.gate) = ([0.0; 2], [0.0; 2], 0.0, 1.0);
-    }
-
-    fn process(&mut self, left: &mut [f32], right: &mut [f32], song: Song) {
-        let beats = [8.0, 4.0, 2.0, 1.0, 0.5, 0.25, 0.125][self.v[4].clamp(0, 6) as usize];
-        let period = beats * 60.0 / song.tempo * f64::from(self.rate);
-        if let Some(beat) = song.beat {
-            self.phase = (beat / beats).rem_euclid(1.0);
-        }
-        let mix = pct(self.v[3]);
-        let (before, after) = (db(self.v[8] as f32 / 10.0), db(self.v[9] as f32 / 10.0));
-        for (l, r) in left.iter_mut().zip(right) {
-            self.phase = (self.phase + 1.0 / period).fract();
-            let cycle = self.phase as f32;
-            let lfo = match self.v[5] {
-                0 => (TAU * cycle).sin(),
-                1 => 1.0 - 2.0 * cycle,
-                _ => 1f32.copysign(0.5 - cycle),
-            };
-            let to = |k: usize| part(self.v[1 + k], 1000) + 0.5 * pct(self.v[6 + k]) * lfo;
-            let [x, y] = [to(0), to(1)];
-            let (x, y) = (
-                self.xy[0].next(x.clamp(0.0, 1.0)),
-                self.xy[1].next(y.clamp(0.0, 1.0)),
-            );
-            let out = self.frame([*l * before, *r * before], x, y, cycle, period as f32);
-            *l += (out[0] * after - *l) * mix;
-            *r += (out[1] * after - *r) * mix;
         }
     }
 }

@@ -49,6 +49,8 @@ const HEADER_W: f32 = 1.5;
 /// How much wider the expanded header column is (13.5 U in all), and its per-frame law c ← c + 0.4·(t − c), snapping
 /// to t within 0.05 (the drum mixer column's law).
 const HEADER_GROW: f32 = 12.0;
+/// The room for the names the PC interface has in its header column, in U.
+const PC_NAMES_W: f32 = 4.6;
 const COLUMN_RATE: f32 = 0.4;
 const COLUMN_SNAP: f32 = 0.05;
 const ROW_H: f32 = 2.0;
@@ -530,6 +532,8 @@ pub struct MainScreen {
     snap_menu: bool,
     /// A mini-mixer control's touch (its channel and param), for the app's recent control; the app takes it.
     pub touch: Option<(usize, Touch)>,
+    /// The PC interface shows it.
+    pub pc: bool,
     /// The playlist / clip-editor split: the app lays an open clip editor out under the playlist by it.
     pub(crate) split: crate::ui::split::Split,
 }
@@ -786,6 +790,7 @@ impl MainScreen {
             left: column.left(),
             width: column.width(),
             expanded,
+            named: self.pc,
             current: self.clips.current_track(app),
             press: self.cell_press(ui, row_h * m.ppp() - 1.0),
             multitrack: settings.multitrack_recording,
@@ -1098,7 +1103,9 @@ impl MainScreen {
 
     /// The header column's width: 1.5 U + c·12 U.
     fn header_w(&self, m: &Metrics) -> f32 {
-        m.u(HEADER_W + HEADER_GROW * self.column.0)
+        // The PC interface's has the names too, collapsed.
+        let least = if self.pc { PC_NAMES_W } else { 0.0 };
+        m.u(HEADER_W + least + (HEADER_GROW - least) * self.column.0)
     }
 
     /// The ruler's gestures over `strip` ([`RangeSelect`]) in song ticks on the Snap `grid` (whole ticks with Snap

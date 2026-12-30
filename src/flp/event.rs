@@ -135,6 +135,14 @@ impl Event {
         }
     }
 
+    /// [`Self::data`] moved out, leaving none.
+    pub fn take_data(&mut self) -> Option<Vec<u8>> {
+        match &mut self.value {
+            Value::Var { data, .. } => Some(std::mem::take(data)),
+            _ => None,
+        }
+    }
+
     /// The length-prefix bytes this event will be written with.
     pub fn prefix_bytes(&self) -> Option<Vec<u8>> {
         match &self.value {

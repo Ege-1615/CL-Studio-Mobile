@@ -18,11 +18,12 @@
 //! drum machine), guessed from its channel's and plugin's names
 //! ([`gm::stand_in_notes`]), and is named in [`Imported::notices`]. A muted channel stays muted.
 //!
-//! Lossy: plugin states other than 3x Osc's, mixer routing, sends and insert levels, effect settings (a kept effect
+//! Lossy: plugin states other than 3x Osc's, sidechains, effect settings (a kept effect
 //! starts at its defaults), audio clips' stretching and fades, other layer channels, automation of anything but
 //! channel volume, pan and pitch, the tempo and the main volume, note fine pitch, release, mod X/Y and colour groups, playlist track names and markers.
 
-use std::collections::{HashMap, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::event::EventReader;
 use super::{Event, Value, id, natives};
@@ -32,8 +33,8 @@ use crate::song::plugin::{PLUGIN_EFFECT, PLUGIN_INSTRUMENT, PluginRef};
 use crate::song::points::{self, Point, PointKey};
 
 use crate::song::{
-    AutomationTarget, Event as SongEvent, Lane, LaneKind, PPQ, Song, SynthKind, TEMPO_PARAM,
-    TimeSig, master_pitch_value, tempo_value,
+    AutomationTarget, Event as SongEvent, Lane, LaneKind, PPQ, SendState, Song, SynthKind,
+    TEMPO_PARAM, TimeSig, master_pitch_value, tempo_value,
 };
 
 /// A Sampler channel's sample, for the caller to find.
@@ -87,9 +88,17 @@ pub const NOT_FLP: &str = "not an .flp project";
 
 /// Reads `bytes`. `Err` only when it is no FLP at all.
 pub fn import(bytes: &[u8], factory: &Factory) -> Result<Imported, String> {
-    let file = read_file(bytes)?;
-    let mut notices = file.damaged.clone().into_iter().collect::<Vec<_>>();
-    let project = Project::scan(&file);
+    import_whole(Cow::Borrowed(bytes), factory)
+}
+
+/// [`import`] of bytes it may let go of once they are read: a project full of plugins is hundreds of megabytes, which a
+/// phone has no room to hold several times over.
+pub fn import_whole(bytes: Cow<'_, [u8]>, factory: &Factory) -> Result<Imported, String> {
+    let mut file = read_file(&bytes)?;
+    drop(bytes);
+    let mut notices = file.damaged.take().into_iter().collect::<Vec<_>>();
+    let ppq = file.ppq;
+    let project = Project::scan(file);
     let version = project.version.clone();
     let major = major(&version);
     if major.is_none_or(|m| m < 9) {
@@ -121,7 +130,7 @@ pub fn import(bytes: &[u8], factory: &Factory) -> Result<Imported, String> {
         project: &project,
         song: &mut song,
         channels: HashMap::new(),
-        ppq: f64::from(file.ppq),
+        ppq: f64::from(ppq),
         slots: HashMap::new(),
         inserts: HashMap::new(),
     };
@@ -311,6 +320,12 @@ struct Project {
     effects: Vec<Effect>,
     /// The mixer's own params (event 225), as (channel word, param, value): slots switched off, insert volumes.
     mixer: Vec<(u16, u8, i32)>,
+    /// The levels one insert is sent to another at where they were moved, as (channel word, the other, value): FL 25 on.
+    sends: Vec<(u16, i32, i32)>,
+    /// The inserts each insert plays into, the inserts' names, and those switched off.
+    routes: HashMap<i32, Vec<i32>>,
+    insert_names: HashMap<i32, String>,
+    insert_off: HashSet<i32>,
     /// What a record layout could not read.
     unread: Vec<String>,
     /// The Layers that are key splits ([`Project::splits`]), and their children that have no notes of their own.
@@ -344,24 +359,27 @@ impl Pending {
         if self.name.is_empty() {
             return None;
         }
-        let wrapped = self.name == super::wrapper::WRAPPER;
-        let wrapper = self.state.clone().filter(|_| wrapped);
+        let (wrapper, state) = match self.name == super::wrapper::WRAPPER {
+            true => (self.state, None),
+            false => (None, self.state),
+        };
         let inner = wrapper.as_deref().and_then(wrapper_name);
         Some(Effect {
             insert: self.insert.unwrap_or(insert),
             plugin: inner.clone().unwrap_or_else(|| self.name.clone()),
             name: inner.or(self.display).unwrap_or(self.name),
             wrapper,
-            state: self.state,
+            state,
             slot: self.slot.unwrap_or(slot),
         })
     }
 }
 
 impl Project {
-    fn scan(file: &File) -> Self {
+    /// The events are let go of one by one, the plugins' states moved out of them.
+    fn scan(file: File) -> Self {
         let mut p = Project::default();
-        let events = &file.events;
+        let events = file.events;
         // The version comes first in every file; its major sets the text encoding.
         let version = events.iter().find(|e| e.id == id::VERSION);
         p.version = version
@@ -375,7 +393,8 @@ impl Project {
         let mut pattern: Option<u16> = None;
         let mut arrangement = 0u16;
         let (mut insert, mut pending) = (0i32, None::<Pending>);
-        for e in events {
+        for mut e in events {
+            let e = &mut e;
             match e.id {
                 id::TEMPO => p.tempo = Some(f64::from(int(e)) / 1000.0),
                 id::TEMPO_COARSE => coarse = Some(f64::from(int(e))),
@@ -443,7 +462,22 @@ impl Project {
                 | id::MX_INPUT
                 | 95 => {
                     region = Region::Mixer;
+                    if e.id == id::MX_ROUTES {
+                        let to = e.data().unwrap_or_default().iter().enumerate();
+                        let to = to.filter(|(_, on)| **on != 0).map(|(i, _)| i as i32);
+                        p.routes.insert(insert, to.collect());
+                    }
                     match e.id {
+                        id::MX_NAME => {
+                            p.insert_names.insert(insert, txt(e));
+                        }
+                        id::MX_FLAGS => {
+                            // Bit 3: the insert is on.
+                            let flags = e.data().and_then(|d| d.get(4)).copied();
+                            if flags.is_some_and(|f| f != 0 && f & 8 == 0) {
+                                p.insert_off.insert(insert);
+                            }
+                        }
                         id::MX_SLOT => {
                             let done = pending.take();
                             p.effects
@@ -458,7 +492,15 @@ impl Project {
                         id::MX_PARAMS => {
                             let data = e.data().unwrap_or_default();
                             let records = data.as_chunks::<12>().0.iter();
-                            p.mixer.extend(records.map(|r| {
+                            let sent = records.clone().filter(|r| r[5] == 0x20).map(|r| {
+                                (
+                                    u16::from_le_bytes([r[6], r[7]]),
+                                    i32::from(r[4]),
+                                    i32::from_le_bytes([r[8], r[9], r[10], r[11]]),
+                                )
+                            });
+                            p.sends.extend(sent);
+                            p.mixer.extend(records.filter(|r| r[5] != 0x20).map(|r| {
                                 (
                                     u16::from_le_bytes([r[6], r[7]]),
                                     r[4],
@@ -484,7 +526,7 @@ impl Project {
                     }
                     id::PLUGIN_STATE => {
                         if let Some(p) = &mut pending {
-                            p.state = e.data().map(<[u8]>::to_vec);
+                            p.state = e.take_data();
                         }
                     }
                     // The plugin's window record: a mixer slot's names its insert (flags 0x100).
@@ -592,6 +634,27 @@ impl Project {
         !is(SLOT_ON, 0) && (!is(SLOT_MIX, 0) || self.links.iter().any(mixed))
     }
 
+    /// The inserts insert `from` plays into, each with its level in dB (0 the master); one at no level, which only keys a
+    /// compressor there, is left out.
+    fn plays_into(&self, from: i32) -> Vec<(i32, f64)> {
+        let word = self.first_insert().map(|w| i32::from(w) + from * 64);
+        let level = |to: i32| {
+            let moved = self.sends.iter();
+            let moved = moved.filter(|s| Some(i32::from(s.0)) == word && s.1 == to);
+            let old =
+                || self.mixer_param(from, 0, u8::try_from(64 + to).ok().filter(|&p| p < 192)?);
+            moved.map(|s| s.2).next_back().or_else(old)
+        };
+        let Some(routes) = self.routes.get(&from) else {
+            return vec![(0, 0.0)];
+        };
+        (routes.iter().filter(|&&to| to != from))
+            .map(|&to| (to, level(to).unwrap_or(12_800)))
+            .filter(|&(_, v)| v > 0)
+            .map(|(to, v)| (to, fader_db(f64::from(v))))
+            .collect()
+    }
+
     /// Insert `insert`'s fader as a gain in dB: 0 at 12 800, +5.6 at its top, 16 000.
     fn insert_db(&self, insert: i32) -> f64 {
         fader_db(f64::from(
@@ -611,7 +674,11 @@ impl Region {
 }
 
 impl FlChannel {
-    fn read(&mut self, e: &Event, txt: &impl Fn(&Event) -> String) {
+    fn read(&mut self, e: &mut Event, txt: &impl Fn(&Event) -> String) {
+        if e.id == id::PLUGIN_STATE && self.plugin == super::wrapper::WRAPPER {
+            self.state = e.take_data();
+            return;
+        }
         self.events.push(e.clone());
         match e.id {
             id::CH_TYPE => self.kind = Some(int(e) as u8),
@@ -1074,7 +1141,8 @@ impl Build<'_> {
                 };
                 let own =
                     (modules.iter().all(theirs)).then_some((usize::from(param) + 1, 0.0, 1.0));
-                (natives::driven(name, param).or(own))
+                let stand_in = || natives::driven_theirs(name, param).filter(|_| own.is_none());
+                (natives::driven(name, param).or(own).or_else(stand_in))
                     .map(|(param, lo, hi)| (param as i32, Law::Between(lo, hi)))
             }
             _ => None,
@@ -1285,36 +1353,123 @@ impl Build<'_> {
         (pairs, samples, files)
     }
 
-    /// The effects of each channel's mixer insert, appended to its rack where Honeydew has the effect (Fruity Reeverb 2
-    /// and Fruity Limiter as Lemon Studio's, with their settings; the others at their default settings), and the master
-    /// insert's to the master's. `pairs`: each song channel's FL channel.
-    fn effects(&mut self, pairs: &[(usize, usize)], notices: &mut Vec<String>) {
+    /// The mixer (WL Studio): an insert that one channel plays through becomes that channel's effects, fader and sends; one
+    /// that several do, or that other inserts play into, a send channel of its own, which they output to. So each effect
+    /// runs once, as in FL Studio, where a copy on every channel would run a big project's plugins many times over. An
+    /// insert that nothing plays into is left out. The inserts from the master on, with the song channels each one's
+    /// effects go on. `pairs`: each song channel's FL channel.
+    fn inserts_of(&mut self, pairs: &[(usize, usize)]) -> Vec<(i32, usize)> {
         let project = self.project;
-        let mut inserts: Vec<(i32, Vec<usize>)> = vec![(0, vec![0])];
+        let mut sources: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
         for &(i, n) in pairs {
             let insert = project.channels[n].insert.unwrap_or(0);
-            if insert <= 0 {
-                continue;
-            }
-            match inserts.iter_mut().find(|(k, _)| *k == insert) {
-                Some((_, channels)) => channels.push(i),
-                None => inserts.push((insert, vec![i])),
+            if insert > 0 {
+                sources.entry(insert).or_default().push(i);
             }
         }
-        for (insert, channels) in inserts {
-            let names: Vec<_> = channels
-                .iter()
-                .map(|&c| self.song.channels[c].name.clone())
-                .collect();
-            let where_ = names.join(", ");
-            // The insert's fader, on the channels that play through it; the master insert's on the master.
+        // What is heard, down to the master.
+        let mut heard: BTreeSet<i32> = sources.keys().copied().collect();
+        let mut fed: BTreeSet<i32> = BTreeSet::new();
+        let mut next: Vec<i32> = heard.iter().copied().collect();
+        while let Some(insert) = next.pop() {
+            for (to, _) in project.plays_into(insert) {
+                if to > 0 {
+                    fed.insert(to);
+                    if heard.insert(to) {
+                        next.push(to);
+                    }
+                }
+            }
+        }
+        let busy: HashSet<i32> = project.effects.iter().map(|e| e.insert).collect();
+        let mut places = vec![(0, 0)];
+        let mut own = BTreeMap::new();
+        for &insert in &heard {
+            let channels = sources.get(&insert).map_or(&[][..], Vec::as_slice);
+            let plain = !busy.contains(&insert)
+                && project.insert_db(insert).abs() < 0.05
+                && !project.insert_off.contains(&insert)
+                && project.plays_into(insert) == [(0, 0.0)];
+            match channels {
+                [one] if !fed.contains(&insert) => {
+                    own.insert(insert, *one);
+                }
+                // Several channels that only meet there.
+                [_, ..] if plain && !fed.contains(&insert) => {}
+                _ => {
+                    let at = self.song.channels.len();
+                    let kind = crate::song::ChannelKind::EffectTrack;
+                    let Some(bus) = self.song.insert_channel(at, kind) else {
+                        continue;
+                    };
+                    let name = project.insert_names.get(&insert).filter(|n| !n.is_empty());
+                    let name = name.cloned().unwrap_or_else(|| format!("Insert {insert}"));
+                    self.song.channels[bus].name = name;
+                    own.insert(insert, bus);
+                    let id = self.song.channels[bus].id;
+                    for &c in channels {
+                        self.song.channels[c].file.sends = vec![SendState {
+                            target_channel_id: id,
+                            ..SendState::default()
+                        }];
+                    }
+                }
+            }
+        }
+        for (&insert, &c) in &own {
+            let sends = project.plays_into(insert);
+            let sends = sends.iter().filter_map(|&(to, db)| {
+                let target = match to {
+                    0 => 0,
+                    to => self.song.channels[*own.get(&to)?].id,
+                };
+                let level = level_of(10_000.0 * 10f64.powf(db / 20.0));
+                Some(SendState {
+                    target_channel_id: target,
+                    level,
+                    level_init: level,
+                    linear_gain: 10f32.powf(db as f32 / 20.0),
+                    ..SendState::default()
+                })
+            });
+            let mut sends: Vec<_> = sends.collect();
+            if sends.is_empty() {
+                // Every channel has one: at no level, it plays nowhere, as there.
+                sends.push(SendState {
+                    enabled: 0.0,
+                    enabled_init: 0.0,
+                    ..SendState::default()
+                });
+            }
+            self.song.channels[c].file.sends = sends;
+            places.push((insert, c));
+        }
+        let buses = self.song.send_buses();
+        for channel in &mut self.song.channels {
+            channel.output_bus = crate::song::output_bus(&channel.file.sends, &buses);
+        }
+        places
+    }
+
+    /// The effects of each mixer insert ([`Self::inserts_of`]), appended to the rack of the channel it is, where Honeydew
+    /// has the effect (Fruity Reeverb 2 and Fruity Limiter as Lemon Studio's, with their settings; the others at their
+    /// default settings), and the master insert's to the master's. `pairs`: each song channel's FL channel.
+    fn effects(&mut self, pairs: &[(usize, usize)], notices: &mut Vec<String>) {
+        let project = self.project;
+        for (insert, channel) in self.inserts_of(pairs) {
+            let channels = [channel];
+            let where_ = self.song.channels[channel].name.clone();
+            // The insert's fader; the master insert's on the master.
             let db = project.insert_db(insert);
             for &c in &channels {
-                let level = &mut self.song.channels[c].params.0[0];
-                let now = f64::from(crate::content::kits::level_db(*level));
+                let params = &mut self.song.channels[c].params.0;
+                let now = f64::from(crate::content::kits::level_db(params[0]));
                 self.inserts.entry(insert).or_default().push((c, now));
                 if db.abs() > 0.05 {
-                    *level = level_of(10_000.0 * 10f64.powf((now + db) / 20.0));
+                    params[0] = level_of(10_000.0 * 10f64.powf((now + db) / 20.0));
+                }
+                if insert > 0 && project.insert_off.contains(&insert) {
+                    params[2] = 1.0;
                 }
             }
             for effect in project.effects.iter().filter(|e| e.insert == insert) {
@@ -1340,7 +1495,9 @@ impl Build<'_> {
                     }
                 };
                 let ours = |id: u16| crate::params::module_spec(id).map_or("", |s| s.display_name);
-                match (native, wrapped) {
+                // One that is not, by ours where its settings are read (WL Studio).
+                let theirs = (wrapped.as_ref().filter(|_| !installed)).and_then(natives::theirs);
+                match (native.or(theirs), wrapped) {
                     (Some(natives::Slot::Plugin(plugin)), _) => {
                         for &c in &channels {
                             let id = plugin_module(self.song, c, PLUGIN_EFFECT, (*plugin).clone());

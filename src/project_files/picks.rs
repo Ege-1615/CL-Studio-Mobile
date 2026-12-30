@@ -179,7 +179,11 @@ pub fn load_pick(
         && super::plugin_presets::is_plugin_preset(path)
     {
         // One of its maker's own: its state, and what the params are then is the plugin's to say.
-        plugin.state = super::plugin_presets::state(&plugin.format, bytes)?.into();
+        let now = || crate::plugins::current_state(plugin);
+        plugin.state = super::plugin_presets::state(&plugin.format, bytes, now, || {
+            super::plugin_presets::default_beside(path)
+        })?
+        .into();
         plugin.params.clear();
         let stem = path.file_stem().unwrap_or_default();
         module.file.preset_name = stem.to_string_lossy().into_owned();

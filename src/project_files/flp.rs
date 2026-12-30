@@ -13,6 +13,7 @@
 //! `Locate samples…` when samples are missing: the user picks a folder, and each missing sample found there by name
 //! loads into its channel (a drum stand-in becomes a one-pad kit of it).
 
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 
 #[cfg(not(any(target_arch = "wasm32", mobile)))]
@@ -54,17 +55,115 @@ pub(super) struct Missing {
     dir: PathBuf,
 }
 
+/// A project read on a worker ([`ProjectFiles::open_behind`]).
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) struct Behind {
+    song: Option<Song>,
+    message: Option<Vec<String>>,
+    missing: Vec<Missing>,
+    locate_asked: bool,
+    samples: SampleCache,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 impl ProjectFiles {
+    /// Reads the FLP `bytes` of `path` on a worker, its samples decoded too: a big one takes many seconds, in which a phone
+    /// takes an app that does not answer down. [`Self::take_behind`] has it once it is in; the song that is open stays
+    /// till then.
+    pub(super) fn open_behind(
+        &mut self,
+        path: PathBuf,
+        bytes: Vec<u8>,
+        entries: Option<Vec<Entry>>,
+    ) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (root, dir, user) = (self.root.clone(), self.dir.clone(), self.user.clone());
+        let (codec, factory) = (self.codec, self.factory);
+        let streamed = self.streamed.take();
+        let disk = crate::sample_cache::disk_locator(self);
+        let plugins = crate::plugins::listed();
+        self.behind = Some(rx);
+        let open = move || {
+            crate::plugins::know(plugins);
+            let mut files = ProjectFiles::with_provider(Box::new(super::Nowhere));
+            (files.codec, files.factory) = (codec, factory);
+            (files.root, files.dir, files.user) = (root, dir, user);
+            (files.copies, files.worker, files.streamed) = (false, true, streamed);
+            let song = files.open_flp(&path, Cow::Owned(bytes), entries.as_deref());
+            drop(entries);
+            let mut samples = SampleCache::default();
+            samples.set_disk(disk);
+            if let Some(song) = &song {
+                samples.load(song, &reader(&files));
+            }
+            let _ = tx.send(Behind {
+                song,
+                message: files.message.take(),
+                missing: std::mem::take(&mut files.missing),
+                locate_asked: files.locate_asked,
+                samples,
+            });
+        };
+        let worker = std::thread::Builder::new().name("project".into());
+        // The main thread's stack, as the import had before.
+        if worker.stack_size(8 << 20).spawn(open).is_err() {
+            self.behind = None;
+            self.fail(LOAD_FAILED, "There is not enough memory.".into());
+        }
+    }
+
+    /// Whether a project is being read on a worker.
+    pub fn opening_behind(&self) -> bool {
+        self.behind.is_some()
+    }
+
+    /// The song read on the worker, once it is in.
+    pub(super) fn take_behind(&mut self) -> Option<Song> {
+        use std::sync::mpsc::TryRecvError;
+        let read = match self.behind.as_ref()?.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            read => read,
+        };
+        self.behind = None;
+        let Ok(read) = read else {
+            // It panicked: the project, and not the app, is lost.
+            self.fail(LOAD_FAILED, "WL Studio can't read this project.".into());
+            return None;
+        };
+        self.message = read.message.or(self.message.take());
+        let song = read.song?;
+        (self.missing, self.locate_asked) = (read.missing, read.locate_asked);
+        self.decoded = Some(read.samples);
+        self.path = None;
+        self.saved();
+        self.autosave(song.clone());
+        self.library_changed();
+        self.from_flp = true;
+        Some(song)
+    }
+
+    /// The samples decoded with the song just opened, for the audio to take over.
+    pub fn take_decoded(&mut self) -> Option<SampleCache> {
+        self.decoded.take()
+    }
+}
+
+impl ProjectFiles {
+    /// Whether an FLP was opened since the last call.
+    pub fn take_from_flp(&mut self) -> bool {
+        std::mem::take(&mut self.from_flp)
+    }
+
     /// Opens the FLP `bytes` of `path` (from the archive `entries`, which hold its samples) as a new untitled song
     /// titled after the file: its samples found and kept, a stand-in for each one that is missing, and the summary of
     /// what was replaced.
     pub(super) fn open_flp(
         &mut self,
         path: &Path,
-        bytes: &[u8],
+        bytes: Cow<'_, [u8]>,
         entries: Option<&[Entry]>,
     ) -> Option<Song> {
-        let imported = match crate::flp::import::import(bytes, self.factory) {
+        let imported = match crate::flp::import::import_whole(bytes, self.factory) {
             Ok(imported) => imported,
             Err(err) => {
                 self.fail(LOAD_FAILED, err);
@@ -107,7 +206,11 @@ impl ProjectFiles {
         song.file.meta.created = created_now();
         self.path = None;
         self.saved();
-        self.autosave(song.clone());
+        // A worker's song is not open yet ([`Self::open_behind`]).
+        if !self.worker {
+            self.autosave(song.clone());
+            self.from_flp = true;
+        }
         // The missing samples first: they are what `Locate samples…` is for.
         missing.extend(native);
         missing.extend(notices);
@@ -850,7 +953,7 @@ mod tests {
             let bytes = std::fs::read(&path).unwrap();
             let name = file_stem(&path.to_string_lossy());
             let started = std::time::Instant::now();
-            let Some(song) = files.open_flp(&path, &bytes, None) else {
+            let Some(song) = files.open_flp(&path, bytes.into(), None) else {
                 println!("== {name}: NOT OPENED {:?}", files.message);
                 continue;
             };
@@ -968,7 +1071,7 @@ mod tests {
         let mut files = ProjectFiles::with_provider(Box::new(MemFiles::default()));
         (files.user, files.copies) = (Some(dir.join("User")), false);
         let song = files
-            .open_flp(&dir.join("Project/Song.flp"), &project, None)
+            .open_flp(&dir.join("Project/Song.flp"), Cow::Borrowed(&project), None)
             .unwrap();
         let lines = files.message.clone().unwrap_or_default().join("\n");
         let kind = |c: usize| song.channels[c].kind;
