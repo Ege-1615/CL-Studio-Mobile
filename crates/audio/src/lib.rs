@@ -30,6 +30,8 @@ mod multiband;
 pub mod multifx;
 mod multifx_delay;
 mod multifx_reverb;
+pub mod ncw;
+pub mod nki;
 pub mod note_effects;
 pub mod ogg_writer;
 pub mod pitcher;

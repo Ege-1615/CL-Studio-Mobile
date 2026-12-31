@@ -75,6 +75,11 @@ Windows version, and since 0.6.13, as an experiment, on 64-bit Android phones.
   clips come along, and so do the clips that move a mixer slot's mix, switch or plugin, or an insert's fader.
 - **Reverse:** an audio clip's `More...` > `Reverse`, and `Reverse sample` in a DW Sampler channel's track menu. A sample
   reversed in an FLP plays reversed.
+- **WL Library Player:** opens Kontakt instruments (`.nki`, Kontakt 1 to 7) with their `.wav`, `.aif` and `.ncw` samples, on
+  the phone and the PC, without Kontakt. It is under Add module > WL STUDIO PLUGINS (searching `kontakt` finds it). Copy the
+  whole library folder, samples included, into `My SoundFonts`, or add its folder as a library folder in SETTINGS. Key and
+  velocity zones, loops, round robin, envelopes, filter, tuning and release samples play. A library's own window and scripts
+  don't run, and libraries their maker encrypted for Kontakt or Kontakt Player (`.nkx`, `.nkc`, `.nkr`) can't be opened.
 - **Plugin presets:** the presets a plugin's maker installed on the computer (FabFilter, Valhalla, Vital, Surge XT, and every
   maker with `.vstpreset` files) are listed under `VSTS/<plugin>/Presets/Installed`, beside the ones the plugin tells the app
   of. Put your own `.vstpreset`, `.fxp`, `.fxb`, `.ffp`, `.vpreset` or `.vital` files in `VSTS/<plugin>/Presets`; on a phone, copy
@@ -83,6 +88,8 @@ Windows version, and since 0.6.13, as an experiment, on 64-bit Android phones.
   their own still show theirs only in the plugin's window.
 - **DWP creator:** `+` > `DWP creator` makes a `.dwp` instrument of your own samples: the notes in the file names (`Pad_C4.wav`)
   set the keys, and files without a note take a key each.
+- **DirectWave programs:** `.dwp` files with the samples inside them play as stereo, full length and in tune, a program finds
+  the samples of its own folder first, and the ones `DWP creator` writes have DirectWave's complete layout.
 - **Windows plugins on the phone (experimental):** on a 64-bit Android phone, Main menu > SETTINGS > `Windows plugin
   support` > `Download` fetches Wine and Box64 once, and `Plugin folders` > `Add folder` picks the folders of your
   64-bit `.vst3`, `.dll` (VST2) and `.clap` files. They are then listed under `Add module`, on songs, in FLPs and with
@@ -108,6 +115,9 @@ Windows version, and since 0.6.13, as an experiment, on 64-bit Android phones.
 - **Only this clip's notes:** the piano roll no longer shows other clips' notes behind yours. SETTINGS >
   `Show notes of other clips` brings them back.
 - **Delete asks first:** where deleting a clip would leave its channel empty, nothing goes until you answer, and `Keep` keeps it.
+- **Exports use the plugins you hear:** a render plays the song's running plugins instead of starting fresh copies that have
+  not loaded their sounds. It names the plugins that did not start, and a silent render is no longer written as a file.
+- **Opens sideways:** the phone app starts in landscape. SETTINGS > `Screen orientation` changes it.
 - **Smooth sound:** Main menu > SETTINGS > `Smooth sound (heavy projects)` renders the song up to half a second or more
   ahead on every processor core, waits for busy plugins and rests silent ones, so the sound goes on where the screen
   stutters. Notes you play over a running song sound later by that much; it steps aside while you record.

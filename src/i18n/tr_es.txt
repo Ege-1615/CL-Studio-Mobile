@@ -533,3 +533,7 @@ CLIP|KLİP|CLIP
 Play the clip or the song|Klibi ya da şarkıyı çal|Reproducir el clip o la canción
 Main volume|Ana ses|Volumen principal
 Blue-gray look|Mavi-gri görünüm|Aspecto gris azulado
+The render came out silent, so no file was written|Dışa aktarma sessiz çıktı, bu yüzden dosya yazılmadı|La exportación salió en silencio, así que no se escribió ningún archivo
+Rendered without these plugins, which did not start:|Şu pluginler başlamadığı için onlarsız dışa aktarıldı:|Exportado sin estos plugins, que no se iniciaron:
+Locked to Kontakt by its maker|Yapımcısı bunu Kontakt'a kilitlemiş|Su creador lo bloqueó para Kontakt
+No samples to play in this .nki|Bu .nki dosyasında çalınacak örnek yok|No hay muestras que tocar en este .nki

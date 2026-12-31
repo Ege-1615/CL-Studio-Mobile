@@ -19,7 +19,7 @@ pub struct Zone {
     pub vel_high: u8,
     /// Linear, applied only while Loop (p9) is On.
     pub gain: f32,
-    /// Stored; playback never reads it.
+    /// 0 left, 0.5 centre, 1 right, as a `.dwp` and a `ZONE` have it. Stored; playback never reads it.
     pub pan: f32,
     /// > 1 loops forward over `loop_start..loop_end` (frames); start = end takes the file's `smpl` loop.
     pub loop_mode: i32,
@@ -29,7 +29,8 @@ pub struct Zone {
     /// Release.
     pub floats: [f32; 4],
     /// Cents on the zone's pitch, cents per key from the root (`pitch_keytrack`, 100), and the frames it plays,
-    /// `offset..end` (`end` 0: to the sample's end): an SFZ region's ([`Zone::of_sfz`]). A `.dwp` has none of them.
+    /// `offset..end` (`end` 0: to the sample's end): an SFZ region's ([`Zone::of_sfz`]). A `.dwp` has the first two
+    /// (0x1F8).
     pub tune: f32,
     pub keytrack: f32,
     pub offset: u32,
@@ -37,7 +38,7 @@ pub struct Zone {
 }
 
 impl Default for Zone {
-    /// Root 48, keys 0–128, velocities 0–127, gain 1, pan 0, no loop, floats 0, 1, 1, 0.1, no tune, 100 cents a key,
+    /// Root 48, keys 0–128, velocities 0–127, gain 1, pan 0.5 (centre), no loop, floats 0, 1, 1, 0.1, no tune, 100 cents a key,
     /// the whole sample.
     fn default() -> Self {
         Self {
@@ -47,7 +48,7 @@ impl Default for Zone {
             vel_low: 0,
             vel_high: 127,
             gain: 1.0,
-            pan: 0.0,
+            pan: 0.5,
             loop_mode: 0,
             loop_start: 0,
             loop_end: 0,
@@ -110,7 +111,7 @@ impl Zone {
             vel_low: r.vels[0],
             vel_high: r.vels[1],
             gain: 10f32.powf(r.volume / 20.0) * r.amplitude / 100.0,
-            pan: r.pan / 100.0,
+            pan: 0.5 + r.pan / 200.0,
             loop_mode: if looping { 2 } else { 0 },
             loop_start,
             loop_end,
@@ -130,6 +131,8 @@ struct Format {
     frames: u64,
     channels: u32,
     rate: f32,
+    /// Bits a sample, 0 where an older DirectWave did not say.
+    bits: u32,
 }
 
 impl Format {
@@ -141,25 +144,37 @@ impl Format {
         }
     }
 
-    /// Bytes a sample of the PCM `bytes` with `lead_in` frames before its own: 2 (16-bit), 3 (24-bit) or 4 (`f32`).
-    fn width(&self, bytes: usize, lead_in: u32) -> usize {
-        let channels = u64::from(self.channels.max(1));
-        let all = (self.frames.saturating_add(lead_in.into())).saturating_mul(channels);
-        let own = self.frames.saturating_mul(channels);
-        // Whole frames, the lead-in counted or not.
-        let bytes = bytes as u64;
-        let exact = [all, own].into_iter().find(|n| *n > 0 && bytes == 3 * n);
-        match exact {
-            Some(_) => 3,
-            None if own > 0 && bytes / own >= 4 => 4,
-            None => 2,
+    /// How `bytes` of PCM are laid out: the bytes a sample (2 and 3: integers, 4: `f32`) and the frames each channel
+    /// holds, `lead_in` of silence before its own. DirectWave writes [`GUARD`] frames more than 0x1F7 says, so a size
+    /// that fits them settles the width; the resolution 0x1F7 names, and then the size alone, are for other writers'.
+    fn shape(&self, bytes: usize, lead_in: u32) -> (usize, usize) {
+        let channels = self.channels.max(1) as usize;
+        let lead_in = u64::from(lead_in);
+        for more in [GUARD, 2 * lead_in, lead_in, 0] {
+            let samples = self.frames.saturating_add(more) * channels as u64;
+            let width = |w: &u64| self.frames > 0 && samples.checked_mul(*w) == Some(bytes as u64);
+            if let Some(width) = [2, 3, 4].into_iter().find(width) {
+                return (width as usize, (samples / channels as u64) as usize);
+            }
         }
+        let own = self.frames.saturating_mul(channels as u64);
+        let width = match self.bits {
+            16 => 2,
+            24 => 3,
+            32 => 4,
+            _ if own > 0 && bytes as u64 / own >= 4 => 4,
+            _ => 2,
+        };
+        (width, bytes / (width * channels))
     }
 }
 
+/// The frames of silence embedded audio holds beside its own: 256 before (P/2) and 256 after.
+const GUARD: u64 = 512;
+
 #[derive(Clone, Copy, Debug)]
 enum Embedded<'a> {
-    /// 0x205: interleaved PCM ([`Format::width`]).
+    /// 0x205: PCM, one channel after the other ([`Format::shape`]).
     Pcm(&'a [u8]),
     /// 0x206, or a whole audio file in 0x205: a FLAC stream, or another file `decode` knows (WAV, Ogg, MP3).
     File(&'a [u8]),
@@ -186,6 +201,8 @@ fn whole_file(bytes: &[u8]) -> Option<&[u8]> {
 pub struct DwpZone<'a> {
     pub zone: Zone,
     pub file: Option<String>,
+    /// The folder that path has the file in, which DirectWave looks for beside the program (WL Studio).
+    pub folder: Option<String>,
     audio: Option<Embedded<'a>>,
     format: Option<Format>,
     /// P/2 frames of embedded audio skipped at its start (an assumed meaning).
@@ -249,19 +266,19 @@ impl DwpZone<'_> {
                 // As `pcm` reads it.
                 let format = self.format?;
                 let channels = format.channels.max(1) as usize;
-                let width = format.width(data.len(), self.lead_in);
+                let (width, held) = format.shape(data.len(), self.lead_in);
                 let rate = format.rate.round();
                 if !(1.0..=u32::MAX as f32).contains(&rate) {
                     return None;
                 }
-                let total = data.len() / (width * channels);
-                let start = (self.lead_in as usize).min(total);
-                let frames = (total - start).min(limit);
+                let start = (self.lead_in as usize).min(held);
+                let frames = (held - start).min(limit);
                 let layout = Layout::Pcm {
-                    offset: (offset(data)? + start * width * channels) as u64,
+                    offset: (offset(data)? + start * width) as u64,
                     channels: channels as u16,
                     width: width as u8,
                     float: width == 4,
+                    plane: Some((held * width) as u64),
                 };
                 (1..=MAX_FRAMES)
                     .contains(&frames)
@@ -271,18 +288,14 @@ impl DwpZone<'_> {
     }
 }
 
-/// Interleaved PCM: the lead-in and 0x1F7's frames at most, `None` when that is more than `max_frames`.
+/// PCM, one channel after the other: the lead-in and 0x1F7's frames at most, `None` when that is more than
+/// `max_frames`.
 fn pcm(bytes: &[u8], format: Format, lead_in: u32, max_frames: usize) -> Option<SampleData> {
     let channels = format.channels.max(1) as usize;
-    let width = format.width(bytes.len(), lead_in);
+    let (width, held) = format.shape(bytes.len(), lead_in);
     let rate = format.rate.round();
-    if !(1.0..=u32::MAX as f32).contains(&rate) {
-        return None;
-    }
-    let frames = bytes
-        .chunks_exact(width * channels)
-        .take((lead_in as usize).saturating_add(format.limit()));
-    if frames.len() > max_frames {
+    let frames = held.min((lead_in as usize).saturating_add(format.limit()));
+    if !(1.0..=u32::MAX as f32).contains(&rate) || frames == 0 || frames > max_frames {
         return None;
     }
     let value = |b: &[u8]| match width {
@@ -291,16 +304,13 @@ fn pcm(bytes: &[u8], format: Format, lead_in: u32, max_frames: usize) -> Option<
         _ => f32::from(i16::from_le_bytes([b[0], b[1]])) / 32768.0,
     };
     let channel = |c: usize| -> std::sync::Arc<[f32]> {
-        frames
-            .clone()
-            .map(|frame| value(&frame[c * width..]))
-            .collect()
+        let samples = bytes[c * held * width..].chunks_exact(width);
+        samples.take(frames).map(value).collect()
     };
-    let left = channel(0);
-    (!left.is_empty()).then(|| SampleData {
+    Some(SampleData {
         sample_rate: rate as u32,
+        left: channel(0),
         right: (channels > 1).then(|| channel(1)),
-        left,
         meta: Default::default(),
     })
 }
@@ -389,6 +399,7 @@ fn zone(data: &[u8]) -> Option<DwpZone<'_>> {
     let mut z = DwpZone {
         zone: Zone::default(),
         file: None,
+        folder: None,
         audio: None,
         format: None,
         lead_in: 0,
@@ -416,13 +427,18 @@ fn zone(data: &[u8]) -> Option<DwpZone<'_>> {
                     .rsplit(|&b| b == b'\\' || b == b'/')
                     .next()
                     .unwrap_or_default();
-                z.file = Some(text(name)).filter(|name| !matches!(name.as_str(), "" | "." | ".."));
+                let named = |name: &String| !matches!(name.as_str(), "" | "." | "..");
+                z.file = Some(text(name)).filter(named);
+                let folder = path.rsplit(|&b| b == b'\\' || b == b'/');
+                let folder = folder.skip(1).find(|part| !part.is_empty()).map(text);
+                z.folder = folder.filter(|f| named(f) && !f.contains([':', '%']));
             }
             0x1F7 => {
                 let format = Format {
                     frames: word(d, 0).map_or(0, u64::from_le_bytes),
                     channels: u32_at(d, 8).unwrap_or(0),
                     rate: f32_at(d, 16).unwrap_or(0.0),
+                    bits: u32_at(d, 36).unwrap_or(0),
                 };
                 // Nonsense is no format: a file zone plays its file all the same.
                 let sound = format.frames <= u64::from(u32::MAX) && format.channels <= 8;
@@ -430,6 +446,11 @@ fn zone(data: &[u8]) -> Option<DwpZone<'_>> {
                 z.zone.loop_mode = word(d, 20).map_or(0, i32::from_le_bytes);
                 z.zone.loop_start = u32_at(d, 24).unwrap_or(0);
                 z.zone.loop_end = u32_at(d, 28).unwrap_or(0);
+            }
+            0x1F8 => {
+                let signed = |at: usize| d.get(at).map_or(0.0, |&b| f32::from(b as i8));
+                z.zone.tune = 100.0 * signed(4) + signed(5);
+                z.zone.keytrack = d.get(6).map_or(z.zone.keytrack, |&b| f32::from(b));
             }
             0x1FD => {
                 for (i, value) in z.zone.floats.iter_mut().enumerate() {
@@ -451,11 +472,13 @@ fn zone(data: &[u8]) -> Option<DwpZone<'_>> {
     (z.file.is_some() || z.audio.is_some()).then_some(z)
 }
 
-/// A `.dwp` that [`read`] takes back: `"DwPr"`, version 38, then tag 1 holding one tag-3 zone per entry (0x1F4, 0x1F6,
-/// 0x1F7, 0x1FD) and tag 2. Each entry is the zone, its sample's file name, the sample's frames (≥ 1, or `read` drops
-/// the zone) and whether it is stereo. The zones play files: no lead-in, no embedded audio, and 0x1F7 says 16-bit
-/// 44100 Hz as factory files do (playback reads neither).
-pub fn write(zones: &[(Zone, &str, u32, bool)]) -> Vec<u8> {
+/// A `.dwp` as DirectWave writes one that plays files: the program `name`, a tag-3 zone per entry, every record of a
+/// program saved without "Monolithic file" there, in its order. Each entry is the zone, its sample's file name in the
+/// folder `name` beside the program, the sample's frames (≥ 1) and whether it is stereo.
+// The layout and the records whose meaning is not known are ConvertWithMoss's (LGPL-3.0, Jürgen Moßgraber:
+// `DIRECTWAVE_DWP_FORMAT.md` and `DirectWaveTag.java`). DirectWave trusts the zone count and finds a file by the last
+// two parts of its path.
+pub fn write(name: &str, zones: &[(Zone, &str, u32, bool)]) -> Vec<u8> {
     let record = |tag: u32, data: &[u8]| {
         [
             &tag.to_le_bytes()[..],
@@ -464,41 +487,134 @@ pub fn write(zones: &[(Zone, &str, u32, bool)]) -> Vec<u8> {
         ]
         .concat()
     };
+    let floats =
+        |values: &[f32]| -> Vec<u8> { values.iter().flat_map(|v| v.to_le_bytes()).collect() };
+    let led = |zeros: usize, values: &[f32]| [vec![0; zeros], floats(values)].concat();
+
     let mut program = Vec::new();
+    // Before the records: two levels, the master volume and the count of zones.
+    program.extend([100u32, 30].map(u32::to_le_bytes).concat());
+    program.extend([0; 10]);
+    program.extend(1f32.to_le_bytes());
+    program.extend([0; 4]);
+    program.extend((zones.len() as u32).to_le_bytes());
+    program.extend([0; 12]);
+    program.extend(record(0x66, name.as_bytes()));
+    program.extend(record(0x67, format!("D:\\{name}.dwp").as_bytes()));
+    program.extend(record(0x68, &[0; 10]));
+    program.extend(record(0x69, &led(2, &[0.75, 0.75, 0.5, 0.75])));
+    program.extend(record(0x6A, &led(1, &[0.25, 0.5, 0.75, 0.25])));
+    program.extend(record(0x6B, &led(1, &[0.25, 0.5, 0.25, 0.0])));
+    for _ in 0..2 {
+        program.extend(record(0x6C, &led(4, &[0.1, 1.0, 0.0, 0.0])));
+    }
+    for _ in 0..4 {
+        program.extend(record(0x6D, &[0; 4]));
+    }
+    for slot in 0..100u32 {
+        let data = [&slot.to_le_bytes()[..], &[0], &1f32.to_le_bytes(), &[0; 4]].concat();
+        program.extend(record(0x6E, &data));
+    }
     for (z, file, frames, stereo) in zones {
-        // Root, keys and velocities, the skipped and ignored bytes, gain, pan, the ignored word and P = 0.
         let keys = [
             &[
-                z.root, z.key_low, z.key_high, z.vel_low, z.vel_high, 0, 0, 0, 0,
+                z.root,
+                z.key_low,
+                z.key_high.min(127),
+                z.vel_low,
+                z.vel_high,
+                0,
+                0,
+                0,
+                0,
             ][..],
             &z.gain.to_le_bytes(),
             &z.pan.to_le_bytes(),
-            &[0; 8],
+            // P: 256 frames of silence before embedded audio, which this has none of; always there.
+            &[0, 0, 0, 0, 0, 2, 0, 0],
         ]
         .concat();
+        // A display step of the zone list, a power of two from 4 on that grows with the sample.
+        let ticks = frames.div_ceil(8192).next_power_of_two().max(4);
         let format = [
             &u64::from(*frames).to_le_bytes()[..],
             &(1 + u32::from(*stereo)).to_le_bytes(),
-            &16u32.to_le_bytes(),
+            &ticks.to_le_bytes(),
             &44_100f32.to_le_bytes(),
             &z.loop_mode.to_le_bytes(),
             &z.loop_start.to_le_bytes(),
             &z.loop_end.to_le_bytes(),
-            &[0; 8],
+            &0u32.to_le_bytes(),
+            &16u32.to_le_bytes(),
         ]
         .concat();
-        let floats: Vec<u8> = z.floats.iter().flat_map(|f| f.to_le_bytes()).collect();
-        let zone = [
+        let semitones = (z.tune / 100.0).round().clamp(-127.0, 127.0);
+        let cents = (z.tune - 100.0 * semitones).round().clamp(-100.0, 100.0);
+        let tuning = [
+            &0.5f32.to_le_bytes()[..],
+            &(semitones as i8).to_le_bytes(),
+            &(cents as i8).to_le_bytes(),
+            &[z.keytrack.round().clamp(0.0, 255.0) as u8, 0],
+        ]
+        .concat();
+        let stem = file.rsplit_once('.').map_or(*file, |(stem, _)| stem);
+        let mut zone = [
             record(0x1F4, &keys),
-            record(0x1F6, file.as_bytes()),
+            record(0x1F5, stem.as_bytes()),
+            record(0x1F6, format!("D:\\{name}\\{file}").as_bytes()),
             record(0x1F7, &format),
-            record(0x1FD, &floats),
+            record(0x1F8, &tuning),
+            record(0x1F9, &[0; 14]),
+            record(0x1FA, &[led(12, &[1.0]), vec![0; 32]].concat()),
+            // Both filters off.
+            record(0x1FB, &led(4, &[0.993, 0.0, 0.0, 0.0])),
+            record(0x1FB, &[0; 20]),
+            record(0x1FC, &[0; 2]),
+            record(0x1FD, &floats(&z.floats)),
         ]
         .concat();
+        for tag in 0x1FE..=0x201 {
+            zone.extend(record(tag, &[0; 9]));
+        }
+        for _ in 0..2 {
+            zone.extend(record(0x202, &floats(&[0.0, 0.0, 0.984_31, 0.416_87])));
+        }
+        for _ in 0..2 {
+            zone.extend(record(
+                0x203,
+                &[&2u32.to_le_bytes()[..], &led(0, &[0.001, 0.0, 0.0, 0.0])].concat(),
+            ));
+        }
+        // The modulation matrix: velocity to gain, pitch bend to pitch, and 14 free slots.
+        for slot in 0..16 {
+            let (from, to, amount) = match slot {
+                0 => (2u16, 2u16, 0.5f32),
+                1 => (4, 1, 0.571_43),
+                _ => (0, 0, 0.0),
+            };
+            let data = [
+                &from.to_le_bytes()[..],
+                &to.to_le_bytes(),
+                &amount.to_le_bytes(),
+            ];
+            zone.extend(record(0x204, &data.concat()));
+        }
+        zone.extend(record(4, &[]));
         program.extend(record(3, &zone));
     }
     program.extend(record(2, &[]));
-    [&b"DwPr"[..], &38u32.to_le_bytes(), &record(1, &program)].concat()
+    [
+        &b"DwPr"[..],
+        &38u32.to_le_bytes(),
+        &record_6(),
+        &record(1, &program),
+    ]
+    .concat()
+}
+
+/// The 28 bytes between a program's version and its tag 1.
+fn record_6() -> Vec<u8> {
+    [&6u32.to_le_bytes()[..], &16u64.to_le_bytes(), &[0; 16]].concat()
 }
 
 /// The `CSTM` `MIDI` settings: pitch-bend range in semitones (held to 1…12), and the flag that makes Attack at v = 0 take 1 ms

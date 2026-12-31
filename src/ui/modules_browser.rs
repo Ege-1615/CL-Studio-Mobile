@@ -63,6 +63,8 @@ pub enum Entry {
     Synth(SynthKind),
     /// An effect or note effect, by type id.
     Module(u16),
+    /// [`LIBRARY_PLAYER`] (WL Studio): a SoundFont Player that opens on its files, where the Kontakt instruments are.
+    Library,
     /// An installed third-party plugin (desktop): an instrument is addable only into a channel that takes instruments.
     Plugin(PluginEntry),
 }
@@ -77,6 +79,9 @@ pub struct PluginEntry {
     pub instrument: bool,
 }
 
+/// The player of Kontakt libraries (WL Studio): the SoundFont Player's module, by its own name where it plays an `.nki`.
+pub const LIBRARY_PLAYER: &str = "WL Library Player";
+
 impl Entry {
     pub fn name(self) -> &'static str {
         match self {
@@ -84,6 +89,7 @@ impl Entry {
             Self::RackPreset => "Rack Preset",
             Self::Instrument => "Instrument",
             Self::Synth(kind) => kind.label(),
+            Self::Library => LIBRARY_PLAYER,
             Self::Module(id) => params::module_spec(id).map_or("", |s| s.display_name),
             Self::Plugin(plugin) => plugin.name,
         }
@@ -144,7 +150,16 @@ fn sections() -> Vec<(Option<&'static str>, Vec<Entry>)> {
     lemon.sort_by(|a, b| (b.instrument.cmp(&a.instrument)).then_with(|| natural(a.name, b.name)));
     let lemon = (
         Some("WL STUDIO PLUGINS"),
-        lemon.into_iter().map(Entry::Plugin).collect(),
+        // The instruments, by name, then the effects.
+        {
+            let mut all: Vec<Entry> = lemon.into_iter().map(Entry::Plugin).collect();
+            let before = |e: &Entry| match e {
+                Entry::Plugin(p) => p.instrument && natural(p.name, LIBRARY_PLAYER).is_lt(),
+                _ => false,
+            };
+            all.insert(all.iter().take_while(|e| before(e)).count(), Entry::Library);
+            all
+        },
     );
     (SECTIONS.iter())
         .map(|&(header, entries)| (header, entries.to_vec()))
@@ -278,6 +293,7 @@ impl Entry {
         match self {
             Self::Paste | Self::RackPreset | Self::Instrument => (0, 0),
             Self::Synth(kind) => (1, kind.type_id()),
+            Self::Library => (1, S::SoundFontPlayer.type_id()),
             Self::Module(id) => (2, id),
             Self::Plugin(plugin) => (if plugin.instrument { 1 } else { 2 }, u16::MAX),
         }
@@ -464,6 +480,8 @@ pub enum BrowserAction {
     Close,
     /// An instrument, effect or note effect, by type id; add it with [`add_module`].
     Pick(u16),
+    /// [`LIBRARY_PLAYER`]: add its module, then open its files.
+    Library,
     /// An installed plugin, by `format:id`; add it with [`add_plugin`].
     Plugin(&'static str),
     /// `Paste`: add the clipboard's modules with [`crate::ui::rack::paste`].
@@ -482,6 +500,7 @@ impl Entry {
             Self::RackPreset => BrowserAction::RackPreset,
             Self::Instrument => BrowserAction::Instrument,
             Self::Synth(kind) => BrowserAction::Pick(kind.type_id()),
+            Self::Library => BrowserAction::Library,
             Self::Module(id) => BrowserAction::Pick(id),
             Self::Plugin(plugin) => BrowserAction::Plugin(plugin.uid),
         }
@@ -492,7 +511,7 @@ impl Entry {
     fn fits(self, takes: Takes) -> bool {
         let note = |id| params::module_spec(id).is_some_and(|s| s.role == Role::NoteEffect);
         match self {
-            Self::Instrument | Self::Synth(_) => takes == Takes::Instruments,
+            Self::Instrument | Self::Synth(_) | Self::Library => takes == Takes::Instruments,
             Self::Module(id) if note(id) => takes >= Takes::NoteEffects,
             Self::Plugin(plugin) if plugin.instrument => takes == Takes::Instruments,
             Self::Module(_) | Self::Plugin(_) | Self::Paste | Self::RackPreset => true,

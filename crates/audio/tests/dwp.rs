@@ -142,7 +142,7 @@ fn zone_defaults_are_the_round_9_ones() {
         ),
         (48, 0, 128, 0, 127)
     );
-    assert_eq!((zone.gain, zone.pan, zone.loop_mode), (1.0, 0.0, 0));
+    assert_eq!((zone.gain, zone.pan, zone.loop_mode), (1.0, 0.5, 0));
     assert_eq!(zone.floats, [0.0, 1.0, 1.0, 0.1]);
     // A user sample: one zone over all keys at root 48 that loops over the file's smpl loop (start = end).
     let user = Zone::user_sample();
@@ -212,13 +212,13 @@ fn embedded_pcm_is_16_bit_below_4_bytes_per_sample_else_float() {
         format(6, 1, 32_000.0, (0, 0, 0)),
         pcm16(&samples),
     ]);
-    // 16-bit stereo, interleaved.
+    // 16-bit stereo, one channel after the other.
     let stereo = zone(&[
         format(2, 2, 44_100.0, (0, 0, 0)),
-        pcm16(&[100, -100, 200, -200]),
+        pcm16(&[100, 200, -100, -200]),
     ]);
     // Float stereo: 32 bytes for 4 frames · 2 channels is 4 bytes per sample.
-    let data: Vec<u8> = [0.5f32, -0.5, 0.25, -0.25, f32::NAN, 1.0, 0.0, 0.0]
+    let data: Vec<u8> = [0.5f32, 0.25, f32::NAN, 0.0, -0.5, -0.25, 1.0, 0.0]
         .iter()
         .flat_map(|s| s.to_le_bytes())
         .collect();
@@ -703,7 +703,9 @@ fn a_written_program_reads_back() {
         vel_low: 1,
         vel_high: 80,
         gain: 0.5,
-        pan: -0.25,
+        pan: 0.25,
+        tune: -150.0,
+        keytrack: 50.0,
         loop_mode: 2,
         loop_start: 100,
         loop_end: 4_000,
@@ -712,13 +714,17 @@ fn a_written_program_reads_back() {
     };
     let high = Zone {
         root: 72,
+        key_high: 127,
         floats: [0.02, 1.0, 1.0, 0.6],
         ..Zone::default()
     };
-    let bytes = dwp::write(&[
-        (piano, "Piano C4 v1.flac", 5_000, true),
-        (high, "Piano C5 v1.flac", 1, false),
-    ]);
+    let bytes = dwp::write(
+        "Piano",
+        &[
+            (piano, "Piano C4 v1.flac", 5_000, true),
+            (high, "Piano C5 v1.flac", 1, false),
+        ],
+    );
     let zones = dwp::read(&bytes).expect("a program");
     let got: Vec<_> = zones.iter().map(|z| (z.zone, z.file.as_deref())).collect();
     assert_eq!(
@@ -730,4 +736,257 @@ fn a_written_program_reads_back() {
     );
     assert!(zones.iter().all(|z| !z.embedded()));
     assert_eq!(dwp::load_program(&bytes), Some(Some((0.02, 0.6))));
+}
+
+/// 0x205 as DirectWave writes it: each channel after the other, 256 silent frames before and after its own, in
+/// `width`-byte samples (4: floats). Frame `n` of the left is `n + 1` steps up, of the right as many down.
+fn guarded_pcm(frames: usize, channels: usize, width: usize) -> Vec<u8> {
+    let mut data = Vec::new();
+    for channel in 0..channels {
+        for at in 0..frames + 512 {
+            let n = match (at.checked_sub(256), channel) {
+                (Some(n), 0) if n < frames => step(n),
+                (Some(n), _) if n < frames => -step(n),
+                _ => 0.0,
+            };
+            match width {
+                4 => data.extend(n.to_le_bytes()),
+                3 => data.extend(&((n * 8_388_608.0) as i32).to_le_bytes()[..3]),
+                _ => data.extend(((n * 32_768.0) as i16).to_le_bytes()),
+            }
+        }
+    }
+    record(0x205, &data)
+}
+
+fn step(n: usize) -> f32 {
+    (n % 1000 + 1) as f32 / 1024.0
+}
+
+/// WL Studio: embedded PCM holds one channel after the other.
+#[test]
+fn embedded_pcm_is_planar() {
+    planar(&[(3000, 2, 2), (3000, 2, 3), (3000, 2, 4)]);
+}
+
+/// WL Studio: the silent 256 frames at each end count in the size of embedded PCM, so a short sample is not taken for a
+/// wider one, nor a 24-bit one for a 16-bit one.
+#[test]
+fn a_short_sample_keeps_its_width() {
+    planar(&[
+        (3000, 1, 2),
+        (100, 1, 2),
+        (512, 1, 2),
+        (300, 1, 4),
+        (100, 2, 2),
+    ]);
+}
+
+#[test]
+fn a_24_bit_sample_keeps_its_width() {
+    planar(&[(3000, 1, 3), (100, 1, 3), (100, 2, 3)]);
+}
+
+/// Each (frames, channels, bytes a sample) decodes and streams as [`guarded_pcm`] wrote it.
+fn planar(cases: &[(usize, usize, usize)]) {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    for &(frames, channels, width) in cases {
+        let case = format!("{frames} frames, {channels} channels, {width} bytes");
+        let bytes = program(&[zone(&[
+            keys(60, (0, 127), (0, 127), 1.0, 512),
+            format(frames as u64, channels as u32, 44_100.0, (0, 0, 0)),
+            guarded_pcm(frames, channels, width),
+        ])]);
+        let zones = dwp::read(&bytes).unwrap();
+        let sample = zones[0].decode().expect(&case);
+        let left: Vec<f32> = (0..frames).map(step).collect();
+        let right: Vec<f32> = left.iter().map(|v| -v).collect();
+        assert_eq!(sample.left.len(), frames, "{case}");
+        assert!(sample.left[..] == left[..], "{case}: left");
+        match channels {
+            1 => assert_eq!(sample.right, None, "{case}"),
+            _ => assert!(sample.right.unwrap()[..] == right[..], "{case}: right"),
+        }
+        let path = std::env::temp_dir().join(format!("wl-planar-{}.dwp", std::process::id()));
+        std::fs::write(&path, &bytes).unwrap();
+        let source = zones[0].source(&bytes, &path).expect(&case);
+        assert_eq!(source.frames, frames, "{case}");
+        let mut cursor = honeydew_audio::stream::Cursor::open(&source).unwrap();
+        // From the middle on, past the end.
+        let from = frames / 2;
+        let (mut l, mut r) = (vec![9.0; frames], vec![9.0; frames]);
+        cursor.read(&source, from, &mut l, &mut r);
+        let _ = std::fs::remove_file(&path);
+        assert!(l[..frames - from] == left[from..], "{case}: streamed left");
+        let want = if channels == 1 { &left } else { &right };
+        assert!(r[..frames - from] == want[from..], "{case}: streamed right");
+        assert!(
+            l[frames - from..]
+                .iter()
+                .chain(&r[frames - from..])
+                .all(|v| *v == 0.0)
+        );
+    }
+}
+
+/// WL Studio: 0x1F8 holds the zone's semitones, cents and key tracking.
+#[test]
+fn a_zones_tuning_is_read() {
+    let tuned = |semi: i8, fine: i8, track: u8| {
+        let data = [
+            &0.5f32.to_le_bytes()[..],
+            &[semi as u8, fine as u8, track, 0],
+        ]
+        .concat();
+        zone(&[record(0x1F6, b"a.wav"), record(0x1F8, &data)])
+    };
+    let bytes = program(&[
+        tuned(0, 0, 100),
+        tuned(12, 0, 100),
+        tuned(-1, -50, 50),
+        tuned(0, 50, 0),
+        zone(&[record(0x1F6, b"a.wav")]),
+        zone(&[record(0x1F6, b"a.wav"), record(0x1F8, &[0, 0])]),
+    ]);
+    let zones = dwp::read(&bytes).unwrap();
+    let got: Vec<_> = (zones.iter())
+        .map(|z| (z.zone.tune, z.zone.keytrack))
+        .collect();
+    let want = [
+        (0.0, 100.0),
+        (1200.0, 100.0),
+        (-150.0, 50.0),
+        (50.0, 0.0),
+        (0.0, 100.0),
+        (0.0, 100.0),
+    ];
+    assert_eq!(got, want);
+}
+
+/// WL Studio: a written program has every record DirectWave's own have, of its sizes and in its order, the zones counted
+/// where it trusts them and each file's path ending in the folder beside the program. The sizes are a program's that
+/// FL Studio wrote.
+#[test]
+fn a_written_program_has_direct_waves_layout() {
+    let bytes = dwp::write(
+        "Pad",
+        &[
+            (Zone::default(), "Pad_C4.wav", 5_000, true),
+            (Zone::default(), "Pad_C5.wav", 900_000, false),
+        ],
+    );
+    let u32_at = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    let records = |mut b: &[u8]| {
+        let mut found: Vec<(u32, Vec<u8>)> = Vec::new();
+        while !b.is_empty() {
+            let len = u32_at(b, 4) as usize;
+            assert_eq!(u32_at(b, 8), 0);
+            found.push((u32_at(b, 0), b[12..12 + len].to_vec()));
+            b = &b[12 + len..];
+        }
+        found
+    };
+    assert_eq!(&bytes[..4], b"DwPr");
+    assert_eq!(
+        (u32_at(&bytes, 4), u32_at(&bytes, 8), u32_at(&bytes, 12)),
+        (38, 6, 16)
+    );
+    assert_eq!(u32_at(&bytes, 0x24), 1);
+    assert_eq!(u32_at(&bytes, 0x28) as usize, bytes.len() - 48);
+    assert_eq!((u32_at(&bytes, 0x30), u32_at(&bytes, 0x34)), (100, 30));
+    assert_eq!(&bytes[0x42..0x46], &1f32.to_le_bytes());
+    assert_eq!(u32_at(&bytes, 0x4A), 2, "the zones");
+    let top = records(&bytes[0x5A..]);
+    let sizes: Vec<_> = top.iter().map(|(t, d)| (*t, d.len())).collect();
+    let mut want = vec![
+        (0x66, 3),
+        (0x67, 10),
+        (0x68, 10),
+        (0x69, 18),
+        (0x6A, 17),
+        (0x6B, 17),
+    ];
+    want.extend([(0x6C, 20); 2]);
+    want.extend([(0x6D, 4); 4]);
+    want.extend([(0x6E, 13); 100]);
+    assert_eq!(sizes[..want.len()], want);
+    let tags: Vec<_> = top[want.len()..].iter().map(|(t, _)| *t).collect();
+    assert_eq!(tags, [3, 3, 2]);
+    let zone = records(&top[want.len()].1);
+    let sizes: Vec<_> = zone.iter().map(|(t, d)| (*t, d.len())).collect();
+    let mut want = vec![
+        (0x1F4, 25),
+        (0x1F5, 6),
+        (0x1F6, 17),
+        (0x1F7, 40),
+        (0x1F8, 8),
+    ];
+    want.extend([
+        (0x1F9, 14),
+        (0x1FA, 48),
+        (0x1FB, 20),
+        (0x1FB, 20),
+        (0x1FC, 2),
+        (0x1FD, 16),
+    ]);
+    want.extend([(0x1FE, 9), (0x1FF, 9), (0x200, 9), (0x201, 9)]);
+    want.extend([(0x202, 16), (0x202, 16), (0x203, 20), (0x203, 20)]);
+    want.extend([(0x204, 8); 16]);
+    want.push((4, 0));
+    assert_eq!(sizes, want);
+    let data = |tag: u32| &zone.iter().find(|(t, _)| *t == tag).unwrap().1;
+    assert_eq!(&data(0x1F4)[..5], &[48, 0, 127, 0, 127]);
+    assert_eq!(
+        &data(0x1F4)[13..17],
+        &0.5f32.to_le_bytes(),
+        "the pan is centred"
+    );
+    assert_eq!(&data(0x1F6)[..], b"D:\\Pad\\Pad_C4.wav");
+    assert_eq!((u32_at(data(0x1F7), 12), u32_at(data(0x1F7), 36)), (4, 16));
+    assert_eq!(&data(0x1F8)[..], &[0, 0, 0, 0x3F, 0, 0, 100, 0]);
+    let zones = dwp::read(&bytes).unwrap();
+    assert_eq!(zones[1].folder.as_deref(), Some("Pad"));
+}
+
+/// WL Studio: every zone of the real programs under `WL_DWP` decodes whole, and streams what it decodes to.
+#[test]
+#[ignore = "needs WL_DWP, a folder of .dwp files"]
+fn real_programs_decode_and_stream_alike() {
+    let mut seen = 0;
+    for entry in std::fs::read_dir(std::env::var("WL_DWP").unwrap()).unwrap() {
+        let path = entry.unwrap().path();
+        let bytes = std::fs::read(&path).unwrap();
+        let zones = dwp::read(&bytes).expect("a program");
+        println!("{}: {} zones", path.display(), zones.len());
+        for (n, zone) in zones.iter().enumerate().filter(|(_, z)| z.embedded()) {
+            let sample = zone.decode().expect("sound");
+            assert_eq!(sample.frames() as u64, zone.declared_frames(), "zone {n}");
+            let peak = (sample.left.iter()).fold(0f32, |a, b| a.max(b.abs()));
+            assert!(peak > 0.001 && peak <= 4.0, "zone {n}: peak {peak}");
+            let right = sample.right.as_ref().unwrap_or(&sample.left);
+            let dot = |a: &[f32], b: &[f32]| -> f64 {
+                a.iter().zip(b).map(|(x, y)| f64::from(x * y)).sum()
+            };
+            // Neighbouring samples of a voice are alike; samples read in the wrong order are not.
+            let whole = dot(&sample.left, &sample.left);
+            let next = dot(&sample.left[1..], &sample.left) / whole;
+            let sides = dot(&sample.left, right) / (whole * dot(right, right)).sqrt();
+            println!(
+                "  {n}: {} frames, peak {peak:.3}, next {next:.3}, sides {sides:.3}",
+                sample.frames()
+            );
+            if let Some(source) = zone.source(&bytes, &path) {
+                let mut cursor = honeydew_audio::stream::Cursor::open(&source).unwrap();
+                let (mut l, mut r) = (vec![0.0; source.frames], vec![0.0; source.frames]);
+                cursor.read(&source, 0, &mut l, &mut r);
+                assert!(
+                    l[..] == sample.left[..] && r[..] == right[..],
+                    "zone {n} streams alike"
+                );
+            }
+            seen += 1;
+        }
+    }
+    assert!(seen > 0);
 }

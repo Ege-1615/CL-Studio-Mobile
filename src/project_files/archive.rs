@@ -29,7 +29,7 @@ use super::picks::{DW_SAMPLER, SLICER, SOUNDFONT_PLAYER, THREE_OSC};
 use super::samples::import_folder;
 use super::{
     DRUMSETS_FOLDER, INSTRUMENTS_FOLDER, MAX_FILE_BYTES, MIDI_FOLDER, PRESETS_FOLDER, ProjectFiles,
-    RACKS_FOLDER, READ_FAILED, SAMPLES_FOLDER, SOUNDFONTS_FOLDER, in_user_folder, is_sfz, stem,
+    RACKS_FOLDER, READ_FAILED, SAMPLES_FOLDER, SOUNDFONTS_FOLDER, in_user_folder, stem,
 };
 use crate::audio_engine::samples::dw_path;
 use crate::flm::chunk::{ChunkWriter, ContentPath};
@@ -737,7 +737,7 @@ impl ProjectFiles {
             let (entry, at) = (&entries[i], Path::new(&entries[i].path));
             let program =
                 program_of(&entries, at).and_then(|p| Some((p, sample_folder[p].clone()?)));
-            let font = match is_sfz(at) {
+            let font = match super::is_mapped(at) {
                 true => Some(at),
                 false => soundfont_of(&entries, at).map(|s| Path::new(&entries[s].path)),
             };
@@ -893,7 +893,8 @@ fn soundfont_of(entries: &[Entry], at: &Path) -> Option<usize> {
         return None;
     }
     let font = |e: &Entry| {
-        is_sfz(Path::new(&e.path)) && mirrored(at).starts_with(sfz_pack(Path::new(&e.path)))
+        super::is_mapped(Path::new(&e.path))
+            && mirrored(at).starts_with(sfz_pack(Path::new(&e.path)))
     };
     entries.iter().position(font)
 }

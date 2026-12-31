@@ -14,13 +14,26 @@ pub const SOUNDFONTS_FOLDER: &str = "My SoundFonts";
 pub const SF2_EXT: &str = "sf2";
 /// The SFZ file type, which the SoundFont Player plays as a SoundFont of one patch.
 pub const SFZ_EXT: &str = "sfz";
+/// The Kontakt instrument file type (WL Studio), which it plays as it does an SFZ ([`honeydew_audio::nki`]).
+pub const NKI_EXT: &str = "nki";
 /// The files the SoundFont Player plays.
-pub const SOUNDFONT_EXTS: [&str; 2] = [SF2_EXT, SFZ_EXT];
+pub const SOUNDFONT_EXTS: [&str; 3] = [SF2_EXT, SFZ_EXT, NKI_EXT];
 
 /// Whether `path` names an SFZ (by its extension, without case).
 pub(crate) fn is_sfz(path: &Path) -> bool {
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case(SFZ_EXT))
+}
+
+/// Whether `path` names a Kontakt instrument (WL Studio).
+pub(crate) fn is_nki(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case(NKI_EXT))
+}
+
+/// Whether `path` names an instrument of one patch, its samples beside it: an SFZ or a Kontakt instrument.
+pub(crate) fn is_mapped(path: &Path) -> bool {
+    is_sfz(path) || is_nki(path)
 }
 
 /// Whether `path` names a file the SoundFont Player plays: a SoundFont or an SFZ.

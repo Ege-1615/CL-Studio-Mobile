@@ -25,6 +25,8 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use honeydew_audio::automation::{Shape, ShapeKind, shape_value};
+
 use super::event::EventReader;
 use super::{Event, Value, id, natives};
 use crate::content::Factory;
@@ -1156,8 +1158,8 @@ impl Build<'_> {
             .collect()
     }
 
-    /// The automation clips of what [`Self::automated`] knows: a lane of that param, its points as FL has them (no curve
-    /// shapes).
+    /// The automation clips of what [`Self::automated`] knows: a lane of that param, its points as FL has them (its curves
+    /// as lines, [`auto_points`]).
     fn automation(&mut self) {
         let project = self.project;
         // The channels' own volume first: an insert's fader moves the same param where no clip does.
@@ -1177,7 +1179,7 @@ impl Build<'_> {
             // The points run from the clip's Min to its Max: FL makes a tempo clip span 60 to 180 BPM, not all of 10 to
             // 522.
             if let Some((min, max)) = clip.range {
-                for (_, value) in &mut points {
+                for (_, value, _) in &mut points {
                     *value = ((min + *value * (max - min)) / 12800.0).clamp(0.0, 1.0);
                 }
             }
@@ -1197,18 +1199,36 @@ impl Build<'_> {
                 let offset = item.window.map_or(0.0, |(a, _)| a);
                 // A clip cut on its left starts at the value its line has there.
                 let cut = points.windows(2).find_map(|w| {
-                    let ((a, from), (b, to)) = (w[0], w[1]);
-                    (a + 1e-9 < offset && offset + 1e-9 < b)
-                        .then(|| (offset, from + (to - from) * (offset - a) / (b - a)))
+                    let ((a, from, shape), (b, to, _)) = (w[0], w[1]);
+                    (a + 1e-9 < offset && offset + 1e-9 < b).then(|| {
+                        let value = shape_value(shape, from, to, (offset - a) / (b - a));
+                        let rest = match shape.kind {
+                            ShapeKind::Square => shape,
+                            _ => Shape::default(),
+                        };
+                        (offset, value, rest)
+                    })
                 });
                 let last = (points.last().copied()).filter(|p| p.0 + 1e-9 < offset);
-                let start_point = cut.or(last.map(|(_, value)| (offset, value)));
-                let pts: Vec<Point> = (start_point.iter().chain(&points))
-                    .filter(|(beat, _)| *beat + 1e-9 >= offset && *beat - offset <= visible + 1e-9)
-                    .map(|&(beat, value)| Point {
+                let start_point =
+                    cut.or(last.map(|(_, value, _)| (offset, value, Shape::default())));
+                // One cut on its right, inside its line, ends on the value it has there.
+                let end = offset + visible;
+                let cut = points.windows(2).find_map(|w| {
+                    let ((a, from, shape), (b, to, _)) = (w[0], w[1]);
+                    (a + 1e-9 < end && end + 1e-9 < b && a + 1e-9 >= offset).then(|| {
+                        let value = shape_value(shape, from, to, (end - a) / (b - a));
+                        (end, value, Shape::default())
+                    })
+                });
+                let within = |(beat, ..): &&(f64, f64, Shape)| *beat <= end + 1e-9;
+                let points = points.iter().filter(within).chain(&cut);
+                let pts: Vec<Point> = (start_point.iter().chain(points))
+                    .filter(|(beat, ..)| *beat + 1e-9 >= offset && *beat - offset <= visible + 1e-9)
+                    .map(|&(beat, value, shape)| Point {
                         tick: ((beat - offset) * f64::from(PPQ)).round() as u32,
                         value: points::raw(law.of(value).clamp(0.0, 1.0)),
-                        ..Default::default()
+                        shape,
                     })
                     .collect();
                 if pts.is_empty() {
@@ -1636,8 +1656,9 @@ fn lane_for(lanes: &mut Vec<Lane>, start: u32, visible: f64) -> &mut Lane {
 }
 
 /// An automation clip's points (event 234): a 21-byte header with the count at 17, then 24-byte points, each a
-/// delta in beats and a value 0..1, as `(beat, value)`.
-fn auto_points(d: &[u8]) -> Option<Vec<(f64, f64)>> {
+/// delta in beats, a value 0..1, a tension and the mode of the segment that leads to it, as `(beat, value, shape)`, the
+/// shape that of the segment that starts there. Held segments (mode 2) and stairs (3) are ours; any other is a line.
+pub(super) fn auto_points(d: &[u8]) -> Option<Vec<(f64, f64, Shape)>> {
     let n = u32::from_le_bytes(d.get(17..21)?.try_into().ok()?) as usize;
     let body = d.get(21..21usize.checked_add(n.checked_mul(24)?)?)?;
     let mut beat = 0.0;
@@ -1648,7 +1669,21 @@ fn auto_points(d: &[u8]) -> Option<Vec<(f64, f64)>> {
             f64::from_le_bytes(r[8..16].try_into().expect("8 bytes")).clamp(0.0, 1.0),
         )
     });
-    Some(points.collect())
+    let modes = body.as_chunks::<24>().0.iter().skip(1);
+    let modes = modes.map(|r| u16::from_le_bytes([r[20], r[21]]));
+    let shape = |mode| match mode {
+        2 => Shape {
+            kind: ShapeKind::Square,
+            tension: 100,
+        },
+        3 => Shape {
+            kind: ShapeKind::Stairs,
+            tension: 50,
+        },
+        _ => Shape::default(),
+    };
+    let shapes = modes.map(shape).chain([Shape::default()]);
+    Some(points.zip(shapes).map(|((b, v), s)| (b, v, s)).collect())
 }
 
 /// Our Level for FL channel volume `volume` (0..=12800, 10000 the default, our 0 dB): the same gain in dB, 0 for none.

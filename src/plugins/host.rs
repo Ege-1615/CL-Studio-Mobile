@@ -16,7 +16,7 @@ use std::sync::{Arc, OnceLock, TryLockError};
 use os_host::{Descriptor, Format, Kind, Library, ParamEvent, SharedPlugin};
 
 use super::builtin;
-use super::engine::{ParamShared, PluginEffect, PluginInstrument};
+use super::engine::{Hold, Lent, ParamShared, PluginEffect, PluginInstrument};
 #[cfg(plugin_host)]
 use super::scan::{self, Cache, Status};
 use super::window::{self, EditorWindow};
@@ -146,6 +146,8 @@ pub(super) struct Host {
     pub(super) slides_changed: bool,
     pub(super) rate: u32,
     pub(super) rendering: bool,
+    /// The plugins an export plays without, by name: missing, or not to be started ([`take_unrendered`]).
+    pub(super) unrendered: BTreeSet<String>,
     #[cfg(plugin_host)]
     pub(super) scan: Option<mpsc::Receiver<Cache>>,
     /// A scan asked for while one ran, started when it ends: its folders, `all`, the scanner.
@@ -1011,6 +1013,11 @@ fn idle_plugins(closed: &[usize]) -> Vec<PluginMove> {
             if let (Some(w), Some(size)) = (&hosted.window, p.editor_size()) {
                 w.resize(size);
             }
+            // What moves in it while an export plays it is the export's automation.
+            if hosted.params.lent() {
+                p.take_param_events();
+                continue;
+            }
             for event in p.take_param_events() {
                 let (id, kind) = match event {
                     ParamEvent::Begin(id) => (id, 0),
@@ -1324,13 +1331,19 @@ pub fn take_automate() -> Vec<(i32, i32, i32)> {
     })
 }
 
-/// While `f` runs, the engines built get fresh instances of their plugins (an export renders on its own, twice): each
-/// with the live instance's state now, else the module's, at the build's rate, rendering offline.
+/// While `f` runs, the engines built are an export's: each third-party plugin is the song's running instance, lent to it
+/// ([`Lent`], WL Studio), and each built-in one, or one that does not run, a fresh instance with the live one's state
+/// now, else the module's; all at the build's rate, rendering offline.
 pub fn rendering<T>(f: impl FnOnce() -> T) -> T {
     let was = with(|host| std::mem::replace(&mut host.rendering, true));
     let out = f();
     with(|host| host.rendering = was);
     out
+}
+
+/// The plugins the exports since the last call were rendered without (WL Studio).
+pub fn take_unrendered() -> Vec<String> {
+    with(|host| std::mem::take(&mut host.unrendered).into_iter().collect())
 }
 
 /// An engine built now renders offline ([`rendering`]): its streamed samples are read as it needs them, never by the
@@ -1344,18 +1357,30 @@ fn engine_instance(
     channel: &Channel,
     module: &ModuleInstance,
     rate: u32,
-) -> Option<(SharedPlugin, Arc<ParamShared>)> {
+) -> Option<(SharedPlugin, Arc<ParamShared>, Hold)> {
     with(|host| {
         let key = (channel.id, module.instance_id);
         if !host.rendering {
             let hosted = host.live.get(&key)?;
-            return Some((hosted.plugin.clone(), hosted.params.clone()));
+            return Some((hosted.plugin.clone(), hosted.params.clone(), Hold::Live));
         }
         let plugin_ref = module.file.plugin.as_deref()?;
+        let live = host.live.get(&key).filter(|h| !h.stopped);
+        if let Some(hosted) = live.filter(|_| builtin::of(plugin_ref).is_none()) {
+            let values = module.params.get(1..).unwrap_or_default();
+            if let Some(lent) = Lent::take(&hosted.plugin, &hosted.params, values, rate) {
+                let (plugin, params) = (hosted.plugin.clone(), hosted.params.clone());
+                return Some((plugin, params, Hold::Lent(lent)));
+            }
+        }
         let live_state = (host.live.get(&key)).and_then(|h| h.plugin.lock().ok()?.save_state());
         let state = live_state.as_deref().unwrap_or(&plugin_ref.state);
-        let entry = host.find(plugin_ref)?;
-        let plugin = start_instance(&entry.file, &entry.desc, Some(state), rate).ok()?;
+        let started = (host.find(plugin_ref))
+            .and_then(|e| start_instance(&e.file, &e.desc, Some(state), rate).ok());
+        let Some(plugin) = started else {
+            host.unrendered.insert(plugin_ref.name.clone());
+            return None;
+        };
         let (ids, _, values) = param_list(&plugin);
         let shared = host.shared(&plugin_ref.uid(), &values);
         if let Ok(mut p) = plugin.lock() {
@@ -1367,7 +1392,7 @@ fn engine_instance(
                 }
             }
         }
-        Some((plugin, shared))
+        Some((plugin, shared, Hold::Own))
     })
 }
 
@@ -1380,12 +1405,13 @@ pub fn instrument(
     max_block: usize,
 ) -> Option<Box<dyn honeydew_audio::instrument::Instrument>> {
     let rate = rate as u32;
-    let (plugin, params) = engine_instance(channel, module, rate)?;
+    let (plugin, params, hold) = engine_instance(channel, module, rate)?;
     // Issue #33: a plugin plays the sustain pedal itself, but the built-in ones, which have none of their own (they
     // ignore CC #64): the engine holds their note-offs, as for its own instruments.
     let pedal = (module.file.plugin.as_deref()).is_none_or(|p| builtin::of(p).is_none());
     let instrument =
         PluginInstrument::new(plugin, params, rate, bar_beats as u16, max_block, pedal);
+    let instrument = instrument.held(hold);
     Some(Box::new(instrument.resting(!is_rendering(), !pedal)))
 }
 
@@ -1397,10 +1423,10 @@ pub fn effect(
     bar_beats: u32,
 ) -> Option<Box<dyn honeydew_audio::ExternalEffect>> {
     let rate = rate as u32;
-    let (plugin, params) = engine_instance(channel, module, rate)?;
+    let (plugin, params, hold) = engine_instance(channel, module, rate)?;
     let effect = PluginEffect::new(plugin, params, rate, bar_beats as u16);
     let ours = (module.file.plugin.as_deref()).is_some_and(|p| builtin::of(p).is_some());
-    Some(Box::new(effect.resting(!is_rendering(), ours)))
+    Some(Box::new(effect.held(hold).resting(!is_rendering(), ours)))
 }
 
 #[cfg(test)]

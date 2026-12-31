@@ -30,6 +30,7 @@ use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
 use symphonia::default::{codecs::FlacDecoder, formats::FlacReader};
 
+use crate::ncw::{self, Ncw};
 use crate::sample::{
     MAX_FRAMES, MIN_DECODED_BLOCK, SampleData, SampleMeta, clamp_loop, fit_flsm, read_flsm, to_f32,
     wav_format,
@@ -57,12 +58,14 @@ const MAX_BLOCK: u64 = 1 << 16;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Layout {
     /// Interleaved little-endian PCM from byte `offset`, `width` bytes a sample (8-bit unsigned, 16, 24 or 32-bit
-    /// signed, or `f32`), `channels` a frame.
+    /// signed, or `f32`), `channels` a frame. With a `plane` (a `.dwp`'s, WL Studio) each channel's samples follow one
+    /// another instead, a channel's `plane` bytes after the one before it.
     Pcm {
         offset: u64,
         channels: u16,
         width: u8,
         float: bool,
+        plane: Option<u64>,
     },
     /// A FLAC stream whose frames are bytes `start..end`, with its STREAMINFO `info`; its first `skip` frames are not
     /// the sample's.
@@ -72,6 +75,8 @@ pub enum Layout {
         skip: u64,
         info: [u8; 34],
     },
+    /// An NCW ([`crate::ncw`], WL Studio).
+    Ncw(Arc<Ncw>),
 }
 
 /// A sample file that can stream: where its frames are, and what [`crate::sample::decode`] would make of it.
@@ -98,11 +103,12 @@ impl Source {
                 let len = file.metadata().ok()?.len();
                 Self::flac(path, 0, len, 0, usize::MAX)
             }
+            (magic, _) if magic == ncw::MAGIC => Self::ncw(file, path),
             _ => None,
         }
     }
 
-    /// Interleaved PCM in `path` (a `.dwp`'s 0x205 record).
+    /// PCM in `path` (a `.dwp`'s 0x205 record).
     pub fn pcm(path: &Path, layout: Layout, rate: u32, stereo: bool, frames: usize) -> Self {
         Self {
             path: path.to_owned(),
@@ -112,6 +118,23 @@ impl Source {
             frames,
             meta: SampleMeta::default(),
         }
+    }
+
+    fn ncw(mut file: File, path: &Path) -> Option<Self> {
+        file.seek(SeekFrom::Start(0)).ok()?;
+        let head = body(&mut file, ncw::HEADER as u64)?;
+        let (at, len) = Ncw::table_at(&head)?;
+        let there = file.metadata().ok()?.len().checked_sub(at)?;
+        file.seek(SeekFrom::Start(at)).ok()?;
+        let ncw = Ncw::read(&head, &body(&mut file, (len as u64).min(there))?)?;
+        (ncw.frames <= MAX_FRAMES).then(|| Self {
+            path: path.to_owned(),
+            rate: ncw.rate,
+            stereo: ncw.channels > 1,
+            frames: ncw.frames,
+            meta: SampleMeta::default(),
+            layout: Layout::Ncw(Arc::new(ncw)),
+        })
     }
 
     /// The FLAC stream in bytes `offset..end` of `path`, its first `skip` frames left out and at most `limit` after them
@@ -222,6 +245,7 @@ fn wav(mut file: File, path: &Path) -> Option<Source> {
             channels: channels as u16,
             width: width as u8,
             float,
+            plane: None,
         },
         rate,
         stereo: channels >= 2,
@@ -259,6 +283,8 @@ pub struct Cursor {
     file: File,
     bytes: Vec<u8>,
     flac: Option<Flac>,
+    /// The NCW block read last, by its index.
+    block: Option<(usize, [Vec<f32>; 2])>,
 }
 
 struct Flac {
@@ -414,12 +440,13 @@ impl Cursor {
         let file = File::open(&source.path).ok()?;
         let flac = match source.layout {
             Layout::Flac { .. } => Some(Flac::open(&file, &source.layout)?),
-            Layout::Pcm { .. } => None,
+            Layout::Pcm { .. } | Layout::Ncw(_) => None,
         };
         Some(Self {
             file,
             bytes: Vec::new(),
             flac,
+            block: None,
         })
     }
 
@@ -434,11 +461,25 @@ impl Cursor {
             .min(source.frames.saturating_sub(from));
         // Third-party code on hostile bytes: a panic leaves the rest silent.
         let read = std::panic::catch_unwind(AssertUnwindSafe(|| match source.layout {
+            Layout::Ncw(ref ncw) => self.read_ncw(ncw, from, &mut left[..n], &mut right[..n]),
             Layout::Pcm {
                 offset,
                 channels,
                 width,
                 float,
+                plane: Some(plane),
+            } => {
+                self.read_plane(offset, width, float, from, &mut left[..n]);
+                if channels >= 2 {
+                    self.read_plane(offset + plane, width, float, from, &mut right[..n]);
+                }
+            }
+            Layout::Pcm {
+                offset,
+                channels,
+                width,
+                float,
+                plane: None,
             } => self.read_pcm(
                 offset,
                 channels,
@@ -461,6 +502,11 @@ impl Cursor {
         if !source.stereo {
             right[..n].copy_from_slice(&left[..n]);
         }
+    }
+
+    /// One channel's samples from `offset` on: a frame is a sample.
+    fn read_plane(&mut self, offset: u64, width: u8, float: bool, from: usize, out: &mut [f32]) {
+        self.read_pcm(offset, 1, width, float, from, out, &mut []);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -492,12 +538,38 @@ impl Cursor {
             return;
         }
         let frames = self.bytes.chunks_exact(stride);
-        for ((frame, l), r) in frames.zip(left.iter_mut()).zip(right.iter_mut()) {
+        for (at, (frame, l)) in frames.zip(left.iter_mut()).enumerate() {
             *l = to_f32(float, &frame[..width]);
             if channels >= 2 {
-                *r = to_f32(float, &frame[width..2 * width]);
+                right[at] = to_f32(float, &frame[width..2 * width]);
             }
         }
+    }
+
+    fn read_ncw(&mut self, ncw: &Ncw, from: usize, left: &mut [f32], right: &mut [f32]) {
+        let mut done = 0;
+        while done < left.len() {
+            let (index, skip) = ((from + done) / ncw::BLOCK, (from + done) % ncw::BLOCK);
+            let n = (ncw::BLOCK - skip).min(left.len() - done);
+            if self.block.as_ref().is_none_or(|(held, _)| *held != index) {
+                self.block = self.ncw_block(ncw, index).map(|block| (index, block));
+            }
+            // A broken block stays silence.
+            if let Some((_, [l, r])) = &self.block {
+                left[done..done + n].copy_from_slice(&l[skip..skip + n]);
+                right[done..done + n].copy_from_slice(&r[skip..skip + n]);
+            }
+            done += n;
+        }
+    }
+
+    fn ncw_block(&mut self, ncw: &Ncw, index: usize) -> Option<[Vec<f32>; 2]> {
+        let (at, len) = ncw.block(index)?;
+        self.file.seek(SeekFrom::Start(ncw.data + at)).ok()?;
+        self.bytes.clear();
+        let file = (&mut self.file).take(len as u64);
+        { file }.read_to_end(&mut self.bytes).ok()?;
+        ncw.decode_block(&self.bytes)
     }
 
     fn read_flac(&mut self, stereo: bool, from: u64, left: &mut [f32], right: &mut [f32]) {

@@ -278,13 +278,11 @@ pub(super) fn library_file(path: &ContentPath) -> Option<&Path> {
     (clean && library_root_of(path).is_some()).then_some(path)
 }
 
-/// [`ProjectFiles::resolve`] for the roots `user` and `content` (the content folder; none on the web): all it needs of
-/// the files, so that a worker thread can own them ([`crate::sample_cache::disk_reader`]).
 /// Where the sample `path` of a DW program really is when it is not in the folder named after the program, which is
 /// where programs look (WL Studio): that folder in another case or without the ` (2)` an import added to the program,
 /// beside the program, or in another folder beside it. `None` when `path` is there, when no program goes with it, or
 /// when the sample is nowhere near.
-fn zone_nearby(path: &Path) -> Option<PathBuf> {
+pub(super) fn zone_nearby(path: &Path) -> Option<PathBuf> {
     if path.is_file() {
         return None;
     }
@@ -324,13 +322,17 @@ fn zone_nearby(path: &Path) -> Option<PathBuf> {
     (folders.iter().take(500).filter(|d| d.is_dir())).find_map(|d| file_in(d))
 }
 
+/// [`ProjectFiles::resolve`] for the roots `user` and `content` (the content folder; none on the web): all it needs of
+/// the files, so that a worker thread can own them ([`crate::sample_cache::disk_reader`]).
 pub(crate) fn resolve_in(
     user: Option<&Path>,
     content: Option<&Path>,
     path: &ContentPath,
 ) -> Option<PathBuf> {
     let ContentPath::Shorthand { root, relative } = path else {
-        return library_file(path).map(Path::to_owned);
+        let path = library_file(path)?;
+        let nearby = zone_nearby(path).filter(|found| library_root_of(found).is_some());
+        return Some(nearby.unwrap_or_else(|| path.to_owned()));
     };
     if built_in(path).is_some() {
         return None;
@@ -1030,6 +1032,12 @@ pub(crate) mod tests {
         put(&tmp.0.join("Phone/Secret.wav"), b"RIFF");
         assert_eq!(files.resolve(&plain(&escape)), None);
         assert_eq!(files.resolve(&ContentPath::Plain("Kick.wav".into())), None);
+        // WL Studio: a DW program's sample beside it rather than in the folder of its name is found there too.
+        let sample = tmp.0.join("Phone/Samples/bf A4.wav");
+        put(&tmp.0.join("Phone/Samples/bf.dwp"), b"DwPr");
+        put(&sample, b"RIFF");
+        let named = tmp.0.join("Phone/Samples/bf/bf A4.wav");
+        assert_eq!(files.resolve(&plain(&named)), Some(sample));
         set_library_folders(Some(&user), &[]);
         assert_eq!(files.resolve(&plain(&kick)), None);
     }

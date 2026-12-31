@@ -353,7 +353,7 @@ pub(crate) mod tests {
             preset_exts(1),
             [[PRESET_EXT, DWP_EXT, SFZ_EXT].as_slice(), &audio].concat()
         );
-        assert_eq!(preset_exts(52), [PRESET_EXT, SF2_EXT, SFZ_EXT]);
+        assert_eq!(preset_exts(52), [PRESET_EXT, SF2_EXT, SFZ_EXT, "nki"]);
         assert_eq!(preset_exts(33), [[PRESET_EXT].as_slice(), &audio].concat());
         // 3x Osc: its `.fst` presets too.
         assert_eq!(

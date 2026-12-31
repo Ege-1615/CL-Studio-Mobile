@@ -5,6 +5,8 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 
 [dependencies]
+# The ZLIB block of a Kontakt instrument (`nki.rs`); in the tree already.
+miniz_oxide = "0.9"
 cpal = { version = "0.18.2", features = ["wasm-bindgen"] }
 crossbeam-channel = "0.5.17"
 # MPL-2.0, pure Rust, wasm-clean. FLAC: bundled `.wav` assets are mostly FLAC streams. MP3 and Vorbis

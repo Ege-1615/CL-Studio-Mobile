@@ -225,3 +225,39 @@ fn a_saved_song_keeps_its_plugin_and_restores_its_state() {
     );
     assert_eq!(came.state, sent.state);
 }
+
+/// WL Studio: each instrument in `WL_PLUGIN_DIR` renders the song it plays in from its running instance: loud, again after
+/// that, and at another rate.
+#[test]
+#[ignore = "needs WL_PLUGIN_DIR, a folder of plugins"]
+fn real_instruments_render_from_their_running_instances() {
+    let dir = PathBuf::from(std::env::var_os("WL_PLUGIN_DIR").expect("WL_PLUGIN_DIR"));
+    plugins::load_cache(&serde_json::to_string(&scanned(&dir)).unwrap());
+    let instruments = plugins::available().into_iter();
+    let instruments = instruments
+        .filter(|p| !p.uid.contains("lemon") && p.kind == plugins::PluginKind::Instrument);
+    let mut seen = 0;
+    for plugin in instruments {
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Instrument);
+        let ch = &mut song.channels[1];
+        let id = ch.id;
+        plugins::add(&mut ch.rack, id, &plugin.uid, 0).unwrap();
+        let clip = ch.lanes[0].add_clip(0, 4.0);
+        clip.events.push(Event::Note {
+            pos: 0,
+            len_beats: 2.0,
+            key: 60,
+            velocity: 204,
+            pan: 127,
+            slide: false,
+        });
+        plugins::sync(&song);
+        let energies = [0, 1].map(|_| rendered_energy(&song));
+        println!("{} ({}): {energies:?}", plugin.name, plugin.format);
+        assert!(energies.iter().all(|e| *e > 1.0));
+        assert_eq!(plugins::take_unrendered(), Vec::<String>::new());
+        seen += 1;
+    }
+    assert!(seen > 0);
+}

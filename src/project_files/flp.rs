@@ -271,8 +271,9 @@ impl ProjectFiles {
         let rows: Vec<_> = (zones.iter())
             .map(|(z, f, n, st)| (*z, f.as_str(), *n, *st))
             .collect();
-        let kept = (dir.filter(|_| !rows.is_empty()))
-            .and_then(|dir| self.keep_sample(dir, &format!("{name}.dwp"), &dwp::write(&rows)));
+        let kept = (dir.filter(|_| !rows.is_empty())).and_then(|dir| {
+            self.keep_sample(dir, &format!("{name}.dwp"), &dwp::write(&name, &rows))
+        });
         let Some((shorthand, kept)) = kept else {
             return vec![self.stand_in(song, split[0], dir.map(Path::to_owned))];
         };
@@ -1002,6 +1003,78 @@ mod tests {
         let _ = std::fs::remove_dir_all(user);
     }
 
+    /// WL Studio: each real project under `WL_FLP_DIR` renders whole, twice, as an export does: what the passes hold each
+    /// ten seconds, and whether they are alike and finite.
+    #[test]
+    #[ignore = "needs WL_FLP_DIR"]
+    fn real_projects_render() {
+        use crate::render::{Render, RenderSpec};
+        let user = std::env::temp_dir().join(format!("honeydew-renders-{}", std::process::id()));
+        let root = PathBuf::from(std::env::var_os("WL_FLP_DIR").expect("WL_FLP_DIR"));
+        let mut projects: Vec<_> = std::fs::read_dir(root)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        projects.sort();
+        for path in projects {
+            let mut files = ProjectFiles::with_provider(Box::new(MemFiles::default()));
+            (files.user, files.copies) = (Some(user.clone()), false);
+            let bytes = std::fs::read(&path).unwrap();
+            let song = files.open_flp(&path, bytes.into(), None).unwrap();
+            let mut samples = crate::sample_cache::SampleCache::default();
+            samples.set_disk(crate::sample_cache::disk_locator(&files));
+            samples.load(&song, &crate::sample_cache::reader(&files));
+            let spec = RenderSpec {
+                range: Default::default(),
+                remainder: Default::default(),
+                normalize: false,
+                high_quality: true,
+                rate: 44_100,
+                solo: None,
+                master_effects: true,
+            };
+            let started = std::time::Instant::now();
+            println!("== {}", path.display());
+            let mut render = Render::new(&song, &samples, spec).unwrap();
+            let mut first = Vec::new();
+            render.watch(&mut |block| first.extend_from_slice(block));
+            println!("   pass 1 {:?}", started.elapsed());
+            let levels = |audio: &[f32]| -> Vec<String> {
+                let level =
+                    |b: &[f32]| (b.iter().map(|v| v * v).sum::<f32>() / b.len() as f32).sqrt();
+                audio
+                    .chunks(2 * 441_000)
+                    .map(|b| format!("{:.3}", level(b)))
+                    .collect()
+            };
+            let odd = first.iter().filter(|v| !v.is_finite()).count();
+            let peak = first.iter().fold(0f32, |m, v| m.max(v.abs()));
+            println!("   {odd} not finite, peak {peak:.3}, {:?}", levels(&first));
+            match render.finish() {
+                Err(e) => println!("   {e:?}"),
+                Ok(mut stream) => {
+                    let mut second = Vec::new();
+                    while !stream.done() {
+                        if let Some([l, r]) = stream.step() {
+                            second.extend(l.iter().zip(r).flat_map(|(l, r)| [*l, *r]));
+                        }
+                    }
+                    let far = first
+                        .iter()
+                        .zip(&second)
+                        .fold(0f32, |m, (a, b)| m.max((a - b).abs()));
+                    println!(
+                        "   pass 2: {} frames, {far:.4} apart, {:?}",
+                        second.len() / 2,
+                        levels(&second)
+                    );
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(user);
+    }
+
     /// WL Studio: a SoundFont Player channel plays its SoundFont, found in a folder below the project's, at its patch;
     /// a Slicex one the loop its state holds, from C5 up; and each says what it misses where the file is nowhere.
     #[test]
@@ -1215,7 +1288,7 @@ mod tests {
             (zone(72, 66, 128), "C6.flac"),
         ];
         let rows: Vec<_> = zones.iter().map(|&(z, f)| (z, f, 4410, false)).collect();
-        let mut members = vec![("Test Piano.dwp".to_owned(), dwp::write(&rows))];
+        let mut members = vec![("Test Piano.dwp".to_owned(), dwp::write("Test Piano", &rows))];
         members.extend(zones.map(|(_, f)| (format!("Test Piano/{f}"), flac.clone())));
         let members = members
             .iter()

@@ -4,7 +4,7 @@ use eframe::egui;
 
 use super::{AppCtx, Nav, Overlay, preset_picker};
 use crate::plugins;
-use crate::song::ModuleInstance;
+use crate::song::{ModuleInstance, SynthKind};
 use crate::ui::modules_browser::{BrowserAction, InsertAt, ModulesBrowser, add_module, add_plugin};
 use crate::ui::rack::{Held, Outcome, PresetTarget, hold_removal, paste, takes};
 
@@ -71,6 +71,8 @@ pub fn show(
         }
         None => BrowserAction::Close,
     };
+    // The module whose files open in the browser's place.
+    let mut files_of = None;
     let before = app.song.channels.get(channel).cloned();
     let edited = match (action, app.song.channels.get_mut(channel)) {
         (BrowserAction::Pick(type_id), Some(ch)) => {
@@ -79,6 +81,13 @@ pub fn show(
             picker.added = Some(id);
             // Every new DW Sampler loads Close Grand.
             preset_picker::load_close_grand(picker, app.files, ch.id, id, type_id);
+            true
+        }
+        (BrowserAction::Library, Some(ch)) => {
+            let at = picker.added.map_or(at, InsertAt::Replace);
+            let id = add_module(&mut ch.rack, SynthKind::SoundFontPlayer.type_id(), at);
+            picker.added = Some(id);
+            files_of = Some(id);
             true
         }
         (BrowserAction::Plugin(uid), Some(ch)) => {
@@ -127,6 +136,11 @@ pub fn show(
                     skipped: 0,
                 });
                 return Some(Nav::Close);
+            }
+            None if let Some(module) = files_of => {
+                app.files.song_changed();
+                app.pick_loaded();
+                return Some(Nav::Swap(Overlay::SoundFontPicker { channel, module }));
             }
             None if matches!(action, BrowserAction::Pick(_) | BrowserAction::Plugin(_)) => {
                 // A pick marks the song changed, with no undo step.

@@ -110,6 +110,7 @@ const SPEC: &[(&str, &[&str])] = &[
             "WL Analog",
             "WL Drum Synth",
             "WL FM",
+            "WL Library Player",
             "WL Slicer",
             "WL String",
             "Balance",
@@ -279,6 +280,7 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
             "WL Analog",
             "WL Drum Synth",
             "WL FM",
+            "WL Library Player",
             "WL String",
         ];
         let notes = [
@@ -962,6 +964,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Slicer",
             "3x Osc",
             "SoundFont Player",
+            "WL Library Player",
             // The built-in plugins, which have no type id of their own: by name.
             "Citrus",
             "Drum Sampler",

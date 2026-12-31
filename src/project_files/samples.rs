@@ -119,9 +119,35 @@ impl ProjectFiles {
         let zones = external_zones(path, &bytes);
         if let Some(kept) = self.keep_audio(&dir, path, bytes) {
             self.flash = Some(IMPORTED.into());
+            self.bring_zones(path, &kept, &zones);
             self.zones_missing(&kept, &zones);
         }
     }
+
+    /// Copies the samples `zones` of the DW program picked at `path` beside its copy `kept` (WL Studio), from where they
+    /// are around `path` ([`super::content`]'s `zone_nearby`): on the desktop, where a pick is a file of the disk.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn bring_zones(&mut self, path: &Path, kept: &Path, zones: &[String]) {
+        for name in zones {
+            let own = path.with_extension("").join(name);
+            let Some(from) =
+                (own.is_file().then(|| own.clone())).or_else(|| super::content::zone_nearby(&own))
+            else {
+                continue;
+            };
+            let to = kept.with_extension("").join(name);
+            let read = || std::fs::File::open(from).map_err(|e| e.to_string());
+            if !self.user_file_exists(&to)
+                && let Ok(data) =
+                    read().and_then(|f| super::read_file_limited(f, super::MAX_FILE_BYTES))
+            {
+                let _ = self.write_user_file(&to, data);
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn bring_zones(&mut self, _: &Path, _: &Path, _: &[String]) {}
 
     /// Says so when the DW program kept at `kept` came without the samples it plays, `zones` (WL Studio): a file picker
     /// hands over the `.dwp` alone, and it would play nothing of its own.
@@ -155,6 +181,7 @@ impl ProjectFiles {
         };
         if let Some(kept) = self.keep_audio(&dir, path, bytes) {
             self.flash = Some(IMPORTED.into());
+            self.bring_zones(path, &kept, zones);
             self.zones_missing(&kept, zones);
         }
     }
@@ -278,7 +305,7 @@ impl ProjectFiles {
         }
         let path = dir.join(format!("{name}.{ext}"));
         let bytes = match dwp {
-            true => dwp_of(&written, &sizes),
+            true => dwp_of(&name, &written, &sizes),
             false => sfz(&name, &written).into_bytes(),
         };
         self.write_user_file(&path, bytes)?;
@@ -351,7 +378,7 @@ impl ProjectFiles {
 }
 
 /// The regions, each file's frames and whether it is stereo, as a DirectWave program.
-fn dwp_of(regions: &[crate::token_map::Region], sizes: &[(u32, bool)]) -> Vec<u8> {
+fn dwp_of(name: &str, regions: &[crate::token_map::Region], sizes: &[(u32, bool)]) -> Vec<u8> {
     use honeydew_audio::dwp::Zone;
     let zones: Vec<_> = (regions.iter().zip(sizes))
         .map(|(r, &(frames, stereo))| {
@@ -367,7 +394,7 @@ fn dwp_of(regions: &[crate::token_map::Region], sizes: &[(u32, bool)]) -> Vec<u8
             (zone, r.file.as_str(), frames, stereo)
         })
         .collect();
-    honeydew_audio::dwp::write(&zones)
+    honeydew_audio::dwp::write(name, &zones)
 }
 
 /// The sample files the DW program `bytes`, named `path`, plays from beside it, each once; none for any other file.
@@ -436,7 +463,7 @@ pub(crate) fn import_folder(path: &Path) -> Option<&'static str> {
         PRESET_EXT | FLMS_EXT | FLGSYNTH_EXT => PRESETS_FOLDER,
         RACK_EXT => RACKS_FOLDER,
         DRUMSET_EXT => DRUMSETS_FOLDER,
-        SF2_EXT | SFZ_EXT => SOUNDFONTS_FOLDER,
+        SF2_EXT | SFZ_EXT | super::NKI_EXT => SOUNDFONTS_FOLDER,
         "flm" => SONGS_FOLDER,
         "mid" | "midi" => MIDI_FOLDER,
         DWP_EXT => INSTRUMENTS_FOLDER,
@@ -533,10 +560,13 @@ mod tests {
     /// A picked `.dwp` without its samples says which are missing; with none of its own to miss it says nothing.
     #[test]
     fn a_dw_program_imported_alone_names_its_missing_samples() {
-        let program = honeydew_audio::dwp::write(&[
-            (honeydew_audio::dwp::Zone::default(), "C4.wav", 10, false),
-            (honeydew_audio::dwp::Zone::default(), "C5.wav", 10, false),
-        ]);
+        let program = honeydew_audio::dwp::write(
+            "Keys",
+            &[
+                (honeydew_audio::dwp::Zone::default(), "C4.wav", 10, false),
+                (honeydew_audio::dwp::Zone::default(), "C5.wav", 10, false),
+            ],
+        );
         let path = Path::new("Keys.dwp");
         assert_eq!(external_zones(path, &program), ["C4.wav", "C5.wav"]);
         assert!(external_zones(Path::new("Keys.wav"), &program).is_empty());
@@ -553,6 +583,28 @@ mod tests {
                 .unwrap(),
             program
         );
+    }
+
+    /// WL Studio: a `.dwp` picked from the disk brings the samples it finds around it, whatever folder they are in.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_dw_program_picked_on_disk_brings_its_samples() {
+        let tmp = std::env::temp_dir().join(format!("wl-dwp-pick-{}", std::process::id()));
+        std::fs::create_dir_all(tmp.join("down/Old Name")).unwrap();
+        let zone = honeydew_audio::dwp::Zone::default();
+        let rows = [(zone, "C4.wav", 10, false), (zone, "C5.wav", 10, false)];
+        let program = honeydew_audio::dwp::write("Old Name", &rows);
+        let path = tmp.join("down/New.dwp");
+        std::fs::write(&path, &program).unwrap();
+        std::fs::write(tmp.join("down/Old Name/c4.WAV"), b"a").unwrap();
+        std::fs::write(tmp.join("down/C5.wav"), b"b").unwrap();
+        let mut files = ProjectFiles::on_disk(&tmp.join("user"));
+        files.import_program_alone(&path, program.clone(), &external_zones(&path, &program));
+        assert_eq!(files.message, None);
+        let kept = tmp.join("user/My Instruments/New");
+        assert_eq!(std::fs::read(kept.join("C4.wav")).unwrap(), b"a");
+        assert_eq!(std::fs::read(kept.join("C5.wav")).unwrap(), b"b");
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     /// At start the user folder gets its eleven own folders where they are missing; what is there stays.

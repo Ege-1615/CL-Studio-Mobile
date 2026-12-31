@@ -2849,10 +2849,10 @@ mod tests {
         let at = at.unwrap() + 1;
         assert_eq!(rig.tab.rows()[at].label, "Screen orientation:");
         assert!(rig.texts().iter().any(|t| t == "Screen orientation:"));
-        // `Landscape`, the third item, stores index 2.
+        // `Portrait`, the second item, stores index 1 in the place of `Landscape`, the default.
         rig.click(rig.rect_of(row_id(at)).center());
-        rig.click(rig.rect_of(popup_id().with((0_usize, 2_usize))).center());
-        assert_eq!(rig.settings.screen_orientation, 2);
+        rig.click(rig.rect_of(popup_id().with((0_usize, 1_usize))).center());
+        assert_eq!(rig.settings.screen_orientation, 1);
         assert!(rig.take_changed());
     }
 

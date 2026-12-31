@@ -310,9 +310,14 @@ pub struct Settings {
     /// default.
     #[serde(rename = "sampleMemoryLimit")]
     pub sample_memory_limit: u8,
-    /// `Screen orientation:` (our own key; #41, Android only): an index into [`ORIENTATIONS`], `Auto` (0) by default.
+    /// `Screen orientation:` (our own key; #41, Android only): an index into [`ORIENTATIONS`], `Landscape` (2) by default
+    /// (WL Studio), as the manifest has it, so that the app never starts upright and turns.
     #[serde(rename = "screenOrientation")]
     pub screen_orientation: u8,
+    /// The settings were saved by a version whose app starts in landscape: an `Auto` in them was picked, not the older
+    /// versions' default ([`Settings::load`]).
+    #[serde(rename = "landscapeFirst")]
+    pub landscape_first: bool,
     /// The song file open at the last exit (our own key; #58), which the next start opens again; ""
     /// for none.
     #[serde(rename = "lastSong")]
@@ -462,7 +467,8 @@ impl Default for Settings {
             velocity_snap: ValueSnap::OFF,
             pan_snap: ValueSnap::OFF,
             sample_memory_limit: 0,
-            screen_orientation: 0,
+            screen_orientation: 2,
+            landscape_first: true,
             last_song: String::new(),
             interrupted_loading: false,
             grid_size: GridSize::Auto,
@@ -527,6 +533,12 @@ impl Settings {
             }
         }
         migrate_keys(&mut fields, cfg!(target_os = "android"));
+        // The older versions' `Auto` was the default, not a pick.
+        if !fields.contains_key("landscapeFirst")
+            && fields.get("screenOrientation").and_then(Value::as_u64) == Some(0)
+        {
+            fields.remove("screenOrientation");
+        }
         // Older versions stored this setting as a boolean toggle. Preserve an enabled toggle as the
         // smallest target when loading those settings into the buffer-size slider.
         if let Some(enabled) = fields.get("lowlatency").and_then(Value::as_bool) {
@@ -958,6 +970,7 @@ mod tests {
             },
             sample_memory_limit: 3,
             screen_orientation: 2,
+            landscape_first: true,
             last_song: "/songs/Beat.flm".into(),
             interrupted_loading: true,
             grid_size: GridSize::Note(16, true),
@@ -1244,6 +1257,7 @@ mod tests {
                 "importNoticeAccepted",
                 "interruptedWhenLoadingSong",
                 "keyboardKind",
+                "landscapeFirst",
                 "language",
                 "lastAudioFileFormat",
                 "lastSong",
@@ -1299,8 +1313,13 @@ mod tests {
 
     #[test]
     fn the_screen_orientation_is_stored_by_index_and_asks_android_for_its_constant() {
-        // `ActivityInfo`: FULL_USER 13, SENSOR_PORTRAIT 7, SENSOR_LANDSCAPE 6. An unknown index loads as `Auto`.
-        assert_eq!(Settings::default().android_orientation(), 13);
+        // `ActivityInfo`: FULL_USER 13, SENSOR_PORTRAIT 7, SENSOR_LANDSCAPE 6. An unknown index loads as `Landscape`, the
+        // default, and so does the `Auto` an older version saved.
+        assert_eq!(Settings::default().android_orientation(), 6);
+        for (saved, want) in [(0, 6), (1, 7), (2, 6)] {
+            let older = format!(r#"{{"screenOrientation": {saved}}}"#);
+            assert_eq!(Settings::load(&stored(&older)).android_orientation(), want);
+        }
         for (index, want) in [(1, 7), (2, 6), (0, 13)] {
             let mut mem = Mem::default();
             Settings {
@@ -1313,7 +1332,7 @@ mod tests {
             assert_eq!(Settings::load(&mem).android_orientation(), want, "{index}");
         }
         let s = Settings::load(&stored(r#"{"screenOrientation": 3}"#));
-        assert_eq!((s.screen_orientation, s.android_orientation()), (0, 13));
+        assert_eq!((s.screen_orientation, s.android_orientation()), (2, 6));
     }
 
     #[test]

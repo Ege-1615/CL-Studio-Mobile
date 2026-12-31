@@ -255,7 +255,7 @@ fn a_program_picked_over_the_automatic_close_grand_loads_as_into_a_new_dw_sample
     };
     put(
         &pad.join("Soft Pad.dwp"),
-        &dwp::write(&[(zone, "C4.wav", 3, false)]),
+        &dwp::write("Soft Pad", &[(zone, "C4.wav", 3, false)]),
     );
     put(
         &pad.join("Soft Pad/C4.wav"),

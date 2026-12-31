@@ -300,6 +300,7 @@ pub fn stands_in_for(name: &str) -> &'static str {
         "Trio" => "3x osc",
         "Citrus" => "sytrus",
         "Drum Sampler" => "fpc",
+        "WL Library Player" => "kontakt nki directwave",
         "WL Slicer" => "fruity slicer slicex",
         "Press" => "maximus",
         "Pulp Filter" => "fruity love philter",

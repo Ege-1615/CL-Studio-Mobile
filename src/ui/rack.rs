@@ -186,6 +186,18 @@ pub fn module_name(type_id: u16) -> &'static str {
         .unwrap_or("")
 }
 
+/// A SoundFont Player that plays a Kontakt instrument (WL Studio).
+fn plays_nki(module: &ModuleInstance) -> bool {
+    use crate::flm::chunk::ContentPath;
+    let blob = module.file.custom_data.as_deref();
+    let blob = blob.filter(|_| module.type_id == SynthKind::SoundFontPlayer.type_id());
+    let path = blob.and_then(crate::flm::sf2d::Sf2d::read).map(|s| s.path);
+    path.is_some_and(|path| match path {
+        ContentPath::Shorthand { relative, .. } => crate::project_files::is_nki(relative.as_ref()),
+        ContentPath::Plain(path) => crate::project_files::is_nki(path.as_ref()),
+    })
+}
+
 /// The instrument of module type `type_id`, `None` for an effect or an unknown type.
 pub(crate) fn instrument(type_id: u16) -> Option<SynthKind> {
     SynthKind::ALL.into_iter().find(|s| s.type_id() == type_id)
@@ -2378,6 +2390,8 @@ impl RackPanel {
         // Truncated, keeping 5 tail characters.
         let label = if plugin {
             module.title()
+        } else if plays_nki(module) {
+            crate::ui::modules_browser::LIBRARY_PLAYER
         } else {
             module_name(module.type_id)
         };

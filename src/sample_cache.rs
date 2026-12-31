@@ -32,7 +32,8 @@ use honeydew_audio::three_osc::osc::{CYCLE, MIP_LEVELS, MIP_POINTS, Wave};
 use crate::flm::chunk::{ContentPath, ContentRoot};
 use crate::project_files::content::built_in;
 use crate::project_files::{
-    BUILT_IN, MAX_FILE_BYTES, ProjectFiles, in_library, is_sfz, read_limited, resolve_in,
+    BUILT_IN, MAX_FILE_BYTES, ProjectFiles, in_library, is_mapped, is_nki, is_sfz, read_limited,
+    resolve_in,
 };
 use crate::song::{ModuleInstance, SamplerSlot, Song};
 
@@ -882,8 +883,8 @@ impl Refs<'_> {
                 }
                 let zones = zones.iter().enumerate().filter_map(|(index, zone)| {
                     if !zone.embedded() {
-                        let file = SampleKey::File(zone_file(path, zone.file.as_deref()?));
-                        return Some((zone.zone, file));
+                        let file = zone_path(self.cache.disk.as_ref(), path, zone)?;
+                        return Some((zone.zone, SampleKey::File(file)));
                     }
                     let key = |at: usize| SampleKey::Embedded(path.clone(), at as u32);
                     match left_out.contains(&key(index)) {
@@ -937,7 +938,7 @@ impl Refs<'_> {
         let keys: Vec<Option<SampleKey>> = (zones.iter().enumerate())
             .map(|(index, z)| match z.embedded() {
                 true => Some(SampleKey::Embedded(path.clone(), index as u32)),
-                false => Some(SampleKey::File(zone_file(path, z.file.as_deref()?))),
+                false => Some(SampleKey::File(zone_path(Some(&disk), path, z)?)),
             })
             .collect();
         let spans: Vec<Option<Span>> = (zones.iter().zip(&keys))
@@ -1198,7 +1199,7 @@ impl Refs<'_> {
         if self.plan || self.cache.soundfonts.contains_key(&key) {
             return;
         }
-        if in_library(&path).is_some_and(is_sfz) {
+        if in_library(&path).is_some_and(is_mapped) {
             let disk = self.cache.disk.as_ref();
             let (font, missing) = load_sfz(&path, self.read, self.cache.room(), disk);
             self.cache.sfz_missing.insert(key.clone(), missing);
@@ -1326,7 +1327,7 @@ fn load_sfz(
     let Some(relative) = in_library(path) else {
         return (None, Vec::new());
     };
-    let Some(text) = read(path) else {
+    let Some(file) = read(path) else {
         return (None, Vec::new());
     };
     let folder = relative.parent().unwrap_or(Path::new(""));
@@ -1340,7 +1341,26 @@ fn load_sfz(
     let beside = |name: &str| sfz_file(path, name);
     let text_of = |bytes: Vec<u8>| String::from_utf8_lossy(&bytes).into_owned();
     let include = |name: &str| beside(name).and_then(|p| read(&p)).map(text_of);
-    let parsed = sfz::parse(&text_of(text), &include);
+    let mut held = HashMap::new();
+    let parsed = match is_nki(relative) {
+        false => sfz::parse(&String::from_utf8_lossy(&file), &include),
+        true => {
+            let nki = honeydew_audio::nki::parse(&file).unwrap_or_default();
+            held = nki.held;
+            let mut parsed = sfz::Sfz::default();
+            parsed.regions = nki.regions;
+            let there = |name: &str| held.contains_key(&file_key(name));
+            find_samples(path, disk, &mut parsed.regions, &there);
+            parsed
+        }
+    };
+    // The bytes of a sample's file: one the instrument itself holds, else beside it.
+    let sample_bytes = |name: &str| -> Option<std::borrow::Cow<'_, [u8]>> {
+        if let Some(at) = held.get(&file_key(name)) {
+            return Some(file.get(at.clone())?.into());
+        }
+        read(&beside(name)?).map(Into::into)
+    };
     let regions = &parsed.regions;
     let span = |r: &sfz::SfzRegion| {
         let key = |k: i32| k.clamp(0, 127) as u8;
@@ -1386,10 +1406,8 @@ fn load_sfz(
         }
         let decoded = match sfz::builtin(name) {
             Some(sample) => Ok(sample),
-            None => (beside(name)
-                .and_then(|p| read(&p))
-                .ok_or(DecodeError::Unsupported))
-            .and_then(|bytes| decode_with_limit(&bytes, MAX_FRAMES.min(room / 4))),
+            None => (sample_bytes(name).ok_or(DecodeError::Unsupported))
+                .and_then(|bytes| decode_with_limit(&bytes, MAX_FRAMES.min(room / 4))),
         };
         match decoded {
             Ok(sample) if pcm_bytes(&sample) <= room => {
@@ -1403,7 +1421,7 @@ fn load_sfz(
     for (name, keep) in names.iter().zip(plan(&costs, (room + preload).min(all))) {
         let (source, starts, _) = &sources[name];
         let whole = || {
-            let bytes = read(&beside(name)?)?;
+            let bytes = sample_bytes(name)?;
             decode_with_limit(&bytes, MAX_FRAMES).ok()
         };
         match keep {
@@ -1450,6 +1468,102 @@ fn load_sfz(
         Some(SoundFont::sfz(&stem, playing, &parsed.control)),
         missing,
     )
+}
+
+/// A sample's file name in lower case, whatever folder and separator it has.
+fn file_key(name: &str) -> String {
+    let file = name.rsplit(['/', '\\']).next().unwrap_or(name);
+    file.to_lowercase()
+}
+
+/// Where the samples of the Kontakt instrument at `path` are (WL Studio): each region's stored path is made one from the
+/// instrument's folder. One that is not there as stored is looked for by its name, also as an `.ncw` where a `.wav` is
+/// asked for, in the instrument's folder and then beside it (a library keeps `Instruments` and `Samples` apart); of
+/// several, the one whose folders agree most. `held` ones are in the instrument itself.
+fn find_samples(
+    path: &ContentPath,
+    disk: Option<&Locator>,
+    regions: &mut [sfz::SfzRegion],
+    held: &dyn Fn(&str) -> bool,
+) {
+    const KINDS: [&str; 7] = ["ncw", "wav", "aif", "aiff", "flac", "ogg", "mp3"];
+    let stem = |file: &str| match file.rsplit_once('.') {
+        Some((stem, kind)) if KINDS.contains(&kind) => stem.to_owned(),
+        _ => file.to_owned(),
+    };
+    let Some(folder) = disk.and_then(|disk| Some(disk(path)?.parent()?.to_owned())) else {
+        return;
+    };
+    let mut names: HashMap<String, Option<String>> = HashMap::new();
+    for region in regions.iter().filter(|r| !held(&r.sample)) {
+        names.entry(region.sample.clone()).or_default();
+    }
+    let there = |relative: &str| {
+        let file = sfz_file(path, relative)?;
+        disk?(&file).map(|_| relative.to_owned())
+    };
+    for (name, found) in &mut names {
+        *found = there(name).or_else(|| {
+            let (stem, _) = name.rsplit_once('.')?;
+            there(&format!("{stem}.ncw"))
+        });
+    }
+    // The files by their names: below the instrument's folder, then below the two it is in, as far as the library goes.
+    let inside = |up: &str| sfz_file(path, &format!("{up}x")).is_some();
+    let mut roots = folder.ancestors().zip(["", "../", "../../"]);
+    while let Some((root, up)) = roots.next()
+        && names.values().any(Option::is_none)
+        && inside(up)
+        && !own_folder(path, up)
+    {
+        let mut listed: HashMap<String, Vec<String>> = HashMap::new();
+        let (mut folders, mut seen) = (vec![(root.to_owned(), String::new())], 0);
+        while let Some((dir, relative)) = folders.pop() {
+            for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                seen += 1;
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let inner = format!("{relative}{name}");
+                let lower = name.to_lowercase();
+                if entry.file_type().is_ok_and(|t| t.is_dir()) {
+                    if relative.matches('/').count() < 8 {
+                        folders.push((entry.path(), inner + "/"));
+                    }
+                } else if (lower.rsplit_once('.')).is_some_and(|(_, kind)| KINDS.contains(&kind)) {
+                    listed.entry(stem(&lower)).or_default().push(inner);
+                }
+            }
+            if seen > 200_000 {
+                break;
+            }
+        }
+        for (name, found) in names.iter_mut().filter(|(_, found)| found.is_none()) {
+            let wanted: Vec<String> = (name.rsplit('/').skip(1))
+                .map(|part| part.to_lowercase())
+                .collect();
+            let alike = |path: &&String| {
+                let folders = path.rsplit('/').skip(1).map(str::to_lowercase);
+                folders.zip(&wanted).take_while(|(a, b)| a == *b).count()
+            };
+            let files = listed.get(&stem(&file_key(name)));
+            let best = files.and_then(|files| files.iter().rev().max_by_key(alike));
+            *found = best.and_then(|file| there(&format!("{up}{file}")));
+        }
+    }
+    for region in regions {
+        if let Some(Some(found)) = names.get(&region.sample) {
+            region.sample.clone_from(found);
+        }
+    }
+}
+
+/// `up` from the folder of the instrument at `path` is no library but the user folder itself, or a folder right in it
+/// (`My SoundFonts`), which holds others' samples too.
+fn own_folder(path: &ContentPath, up: &str) -> bool {
+    let ContentPath::Shorthand { relative, .. } = path else {
+        return false;
+    };
+    let levels = relative.matches('/').count() - up.len() / 3;
+    !up.is_empty() && levels < 2
 }
 
 /// SFZ region `r`'s first frame, and its loop start when it may loop, in `source` (as the player reads them).
@@ -1599,6 +1713,45 @@ fn sfz_program(path: &ContentPath, bytes: &[u8], read: &Reader<'_>) -> DwProgram
         ))
     };
     regions.iter().filter_map(zone).collect()
+}
+
+/// The file the zone `zone` of the DW program `program` plays (WL Studio): in the folder named after the program
+/// ([`zone_file`]), else, when it is on disk there, in the folder its stored path names beside the program, where
+/// DirectWave looks. So of two packs with a `C4.wav` each plays its own.
+fn zone_path(
+    disk: Option<&Locator>,
+    program: &ContentPath,
+    zone: &dwp::DwpZone,
+) -> Option<ContentPath> {
+    let name = zone.file.as_deref()?;
+    let own = zone_file(program, name);
+    let (Some(disk), Some(folder)) = (disk, zone.folder.as_deref()) else {
+        return Some(own);
+    };
+    // A locator finds a file of the name elsewhere too: only one really in the folder counts.
+    let there = |path: &ContentPath| {
+        let text = match path {
+            ContentPath::Shorthand { relative, .. } => relative,
+            ContentPath::Plain(path) => path,
+        };
+        let parent = |path: &Path| Some(path.parent()?.file_name()?.to_str()?.to_lowercase());
+        disk(path).is_some_and(|file| parent(&file) == parent(Path::new(text)))
+    };
+    if there(&own) {
+        return Some(own);
+    }
+    let beside = |path: &str| match path.rsplit_once('/') {
+        Some((dir, _)) => format!("{dir}/{folder}/{name}"),
+        None => format!("{folder}/{name}"),
+    };
+    let stored = match program {
+        ContentPath::Shorthand { root, relative } => ContentPath::Shorthand {
+            root: *root,
+            relative: beside(relative),
+        },
+        ContentPath::Plain(path) => ContentPath::Plain(beside(path)),
+    };
+    Some(if there(&stored) { stored } else { own })
 }
 
 fn zone_file(program: &ContentPath, name: &str) -> ContentPath {
@@ -2618,6 +2771,107 @@ pub(crate) mod tests {
             unreachable!()
         };
         assert!((high / low - 2.0).abs() < 1e-3, "{low} {high}");
+    }
+
+    /// 3 s of DC at `level`: a 44.1 kHz mono NCW of unpacked 16-bit blocks.
+    fn dc_ncw(level: i16) -> Vec<u8> {
+        let blocks = 259u32;
+        let size = 16 + 1024;
+        let mut out = vec![0x01, 0xA8, 0x9E, 0xD6, 0x31, 1, 0, 0, 1, 0, 16, 0];
+        let data = 120 + 4 * (blocks + 1);
+        for word in [44_100, 3 * 44_100, 120, data, blocks * size] {
+            out.extend(word.to_le_bytes());
+        }
+        out.resize(120, 0);
+        (0..=blocks).for_each(|n| out.extend((n * size).to_le_bytes()));
+        for _ in 0..blocks {
+            out.extend(0x3E9A_0C16u32.to_le_bytes());
+            out.extend([0; 12]);
+            (0..512).for_each(|_| out.extend(level.to_le_bytes()));
+        }
+        out
+    }
+
+    /// WL Studio: a Kontakt instrument plays its samples from the folder beside its own, wherever its maker had them, an
+    /// NCW where it names a WAV, whole or streamed from disk; and one out of the library is not read.
+    #[test]
+    fn a_kontakt_instrument_finds_and_plays_its_samples() {
+        let (dir, disk) = user_dir("nki");
+        let library = dir.join("My SoundFonts/Bells");
+        for folder in ["Instruments/Old", "Samples/Soft", "Samples/Loud"] {
+            std::fs::create_dir_all(library.join(folder)).unwrap();
+        }
+        let zone = |low: u8, high: u8, root: u8, file: &str| {
+            let values = [("lowKey", low), ("highKey", high), ("rootKey", root)];
+            let values = values.map(|(name, v)| format!(r#"<V name="{name}" value="{v}"/>"#));
+            format!(
+                r#"<K2_Zone groupIdx="0"><Parameters>{}</Parameters><Sample><V name="file_ex2" value="{file}"/></Sample></K2_Zone>"#,
+                values.concat()
+            )
+        };
+        let xml = format!(
+            r#"<K2_Program name="Bells"><Groups><K2_Group index="0"/></Groups><Zones>{}{}{}</Zones></K2_Program>"#,
+            zone(0, 63, 30, r"D:\Work\Loud\tone.wav"),
+            zone(64, 100, 80, r"D:\Work\Soft\tone.wav"),
+            zone(101, 127, 110, r"..\..\..\..\..\secret.wav"),
+        );
+        let mut nki = vec![0x12, 0x90, 0xA8, 0x7F];
+        nki.resize(170, 0);
+        nki.extend(miniz_oxide::deflate::compress_to_vec_zlib(
+            xml.as_bytes(),
+            6,
+        ));
+        std::fs::write(library.join("Instruments/Old/Bells.nki"), nki).unwrap();
+        std::fs::write(library.join("Samples/Soft/Tone.ncw"), dc_ncw(8192)).unwrap();
+        std::fs::write(library.join("Samples/Loud/Tone.ncw"), dc_ncw(16384)).unwrap();
+        std::fs::write(library.join("Instruments/Bells.nki"), b"").unwrap();
+        let read = |p: &ContentPath| std::fs::read(disk(p)?).ok();
+        // `Samples` is two folders up from `Old`.
+        let path = user("My SoundFonts/Bells/Instruments/Old/Bells.nki");
+        let song = soundfonts_song(std::slice::from_ref(&path));
+        let head = 4 * 22_050;
+        for room in [usize::MAX, 2 * head] {
+            let mut cache = SampleCache::with_max_bytes(room);
+            cache.set_disk(Some(disk.clone()));
+            cache.load(&song, &read);
+            assert_eq!(cache.missing().count(), 1, "the one outside");
+            let [loud, soft, none] = levels(&song, &cache, 1, &[30, 80, 110])[..] else {
+                unreachable!()
+            };
+            assert!((loud / soft - 2.0).abs() < 1e-3, "{loud} {soft}");
+            assert_eq!(none, 0.0);
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// WL Studio: a zone file is found in the folder the program names beside itself, before one of the name in any
+    /// other, and as ever in the folder named after the program first.
+    #[test]
+    fn a_zone_plays_the_file_of_its_own_pack() {
+        let (dir, disk) = user_dir("dwp-packs");
+        for folder in ["Alto", "Tenor", "Bass"] {
+            std::fs::create_dir_all(dir.join(folder)).unwrap();
+        }
+        std::fs::write(dir.join("Alto/C4.wav"), dc_wav(1000)).unwrap();
+        std::fs::write(dir.join("Tenor/C4.wav"), dc_wav(2000)).unwrap();
+        std::fs::write(dir.join("Bass/C4.wav"), dc_wav(4000)).unwrap();
+        let program = dwp(&[record(0x1F6, b"C:\\Users\\x\\Tenor\\C4.wav")]);
+        for name in ["Mine.dwp", "Bass.dwp"] {
+            std::fs::write(dir.join(name), &program).unwrap();
+        }
+        let read = |p: &ContentPath| std::fs::read(disk(p)?).ok();
+        for (name, want) in [("Mine", "Tenor/C4.wav"), ("Bass", "Bass/C4.wav")] {
+            let mut cache = SampleCache::default();
+            cache.set_disk(Some(disk.clone()));
+            cache.load(
+                &dw_song(dw_cstm(format!("@L@\0{name}.dwp").as_bytes())),
+                &read,
+            );
+            let zones = cache.program(&user(&format!("{name}.dwp"))).unwrap();
+            assert_eq!(zones[0].1, SampleKey::File(user(want)), "{name}");
+            assert_eq!(cache.missing().count(), 0);
+        }
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Over the budget, a `.dwp`'s zones stream (its embedded audio from it, a zone file from that file): every zone plays

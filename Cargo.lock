@@ -2142,6 +2142,7 @@ dependencies = [
  "cpal",
  "crossbeam-channel",
  "libc",
+ "miniz_oxide 0.9.1",
  "ogg",
  "os-engine",
  "rusty_mp3",

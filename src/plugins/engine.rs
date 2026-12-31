@@ -153,6 +153,86 @@ pub(crate) struct ParamShared {
     bend: Mutex<Bend>,
     /// Its window is open: it may sound by itself (a key clicked there), so it never rests ([`Rest`]).
     awake: AtomicBool,
+    /// An export plays the instance ([`Lent`]): no other engine calls it.
+    lent: AtomicBool,
+    /// It was played by an export since: its notes and tails go before anything else plays.
+    stale: AtomicBool,
+}
+
+/// A plugin's running instance lent to an export's engine (WL Studio), until this goes. A fresh instance would render
+/// what the plugin plays before its samples are loaded (a sampler loads them in its own time, while an export runs
+/// faster than any song): silence. The song's own instance has them, as in other DAWs' exports.
+pub(crate) struct Lent {
+    plugin: SharedPlugin,
+    params: Arc<ParamShared>,
+    /// The params as the song has them, which it gets back.
+    values: Box<[f32]>,
+}
+
+impl Lent {
+    /// The instance `plugin`, to render at `rate` with the song's `values`; `None` when it is not running.
+    pub(crate) fn take(
+        plugin: &SharedPlugin,
+        params: &Arc<ParamShared>,
+        values: &[f32],
+        rate: u32,
+    ) -> Option<Self> {
+        if params.lent.swap(true, Ordering::AcqRel) {
+            return None;
+        }
+        let lent = Self {
+            plugin: plugin.clone(),
+            params: params.clone(),
+            values: values.into(),
+        };
+        // From here on no other engine is in it. Dropped, `lent` gives it back.
+        let mut p = plugin.lock().ok()?;
+        if p.stopped().is_some() || !p.activate(rate) {
+            drop(p);
+            return None;
+        }
+        p.set_offline(true);
+        drop(p);
+        Some(lent)
+    }
+}
+
+impl Drop for Lent {
+    fn drop(&mut self) {
+        if let Ok(mut plugin) = self.plugin.lock() {
+            plugin.set_offline(false);
+        }
+        for (index, &value) in self.values.iter().enumerate() {
+            self.params.set(index, value);
+        }
+        self.params.stale.store(true, Ordering::Release);
+        self.params.lent.store(false, Ordering::Release);
+    }
+}
+
+/// How an engine has a plugin's instance.
+pub(crate) enum Hold {
+    /// The song's, in the engine that plays live.
+    Live,
+    /// An export's own.
+    Own,
+    /// The song's, lent to an export.
+    Lent(#[allow(dead_code)] Lent),
+}
+
+impl Hold {
+    /// This engine may not call the instance now: an export has it.
+    fn waits(&self, params: &ParamShared) -> bool {
+        matches!(self, Self::Live) && params.lent.load(Ordering::Acquire)
+    }
+
+    /// The instance, for a block: an export waits for it however long, live play for its share of the block.
+    fn lock<'a, T: ?Sized>(&self, plugin: &'a Mutex<T>) -> Option<MutexGuard<'a, T>> {
+        match self {
+            Self::Live => lock_plugin(plugin),
+            _ => plugin.lock().ok(),
+        }
+    }
 }
 
 /// `Smooth sound` (WL Studio): a plugin that has been silent for a while, with nothing to do, is not run until it has: its
@@ -206,11 +286,17 @@ impl ParamShared {
             slide_range: AtomicU8::new(0),
             bend: Mutex::new(Bend::new()),
             awake: AtomicBool::new(false),
+            lent: AtomicBool::new(false),
+            stale: AtomicBool::new(false),
         }
     }
 
     pub(crate) fn set_awake(&self, awake: bool) {
         self.awake.store(awake, Ordering::Relaxed);
+    }
+
+    pub(crate) fn lent(&self) -> bool {
+        self.lent.load(Ordering::Relaxed)
     }
 
     pub(crate) fn set_slide_range(&self, semitones: u8) {
@@ -316,6 +402,7 @@ pub(crate) struct PluginInstrument {
     /// How the plugin takes a slide.
     glide: Glide,
     rest: Rest,
+    hold: Hold,
     /// It has had a note: one that has not may play by itself, with the transport.
     played: bool,
     reset: bool,
@@ -457,6 +544,7 @@ impl PluginInstrument {
             slid: 0.0,
             latency,
             rest: Rest::default(),
+            hold: Hold::Live,
             played: false,
             plugin,
             params,
@@ -477,6 +565,13 @@ impl PluginInstrument {
     /// Lets it rest while it is silent ([`Rest`]).
     pub(crate) fn resting(mut self, allowed: bool, ours: bool) -> Self {
         (self.rest.allowed, self.rest.ours) = (allowed, ours);
+        self
+    }
+
+    /// Has the instance as `hold` says: one lent starts silent.
+    pub(crate) fn held(mut self, hold: Hold) -> Self {
+        self.reset = matches!(hold, Hold::Lent(_));
+        self.hold = hold;
         self
     }
 
@@ -527,13 +622,18 @@ impl Instrument for PluginInstrument {
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
+        if self.hold.waits(&self.params) {
+            self.queued = 0;
+            return;
+        }
         let idle = self.queued == 0 && self.slide.is_none() && !self.held.contains(&true);
         if idle && self.played && self.rest.rests(&self.params, self.rate) {
             return;
         }
-        let Some(mut plugin) = lock_plugin(&self.plugin) else {
+        let Some(mut plugin) = self.hold.lock(&self.plugin) else {
             return;
         };
+        self.reset |= self.params.stale.swap(false, Ordering::AcqRel);
         let mut bend = (self.params.bend.lock()).unwrap_or_else(|e| e.into_inner());
         if std::mem::take(&mut self.reset) {
             plugin.reset();
@@ -672,6 +772,7 @@ pub(crate) struct PluginEffect {
     /// A controller plugin's output 0 as its last block left it ([`ExternalEffect::control`]).
     control: Option<f32>,
     rest: Rest,
+    hold: Hold,
     latency: usize,
 }
 
@@ -692,7 +793,15 @@ impl PluginEffect {
             reset: false,
             control: None,
             rest: Rest::default(),
+            hold: Hold::Live,
         }
+    }
+
+    /// As [`PluginInstrument::held`].
+    pub(crate) fn held(mut self, hold: Hold) -> Self {
+        self.reset = matches!(hold, Hold::Lent(_));
+        self.hold = hold;
+        self
     }
 
     /// Lets it rest while it is silent ([`Rest`]).
@@ -721,6 +830,9 @@ impl ExternalEffect for PluginEffect {
         key: Option<(&[f32], &[f32])>,
         context: ProcessContext,
     ) {
+        if self.hold.waits(&self.params) {
+            return;
+        }
         // Sound going in wakes it; silent on both sides it may rest.
         let silent = |s: &[f32]| s.iter().all(|s| s.abs() < 1e-5);
         let quiet = silent(left) && silent(right) && key.is_none_or(|k| silent(k.0) && silent(k.1));
@@ -729,9 +841,10 @@ impl ExternalEffect for PluginEffect {
         } else if self.control.is_none() && self.rest.rests(&self.params, self.rate) {
             return;
         }
-        let Some(mut plugin) = lock_plugin(&self.plugin) else {
+        let Some(mut plugin) = self.hold.lock(&self.plugin) else {
             return;
         };
+        self.reset |= self.params.stale.swap(false, Ordering::AcqRel);
         if std::mem::take(&mut self.reset) {
             plugin.reset_fx();
         }
@@ -884,6 +997,47 @@ mod wait_tests {
             format!("{rpn}, on 60, bend 4096, bend 8191, off 60, bend 0, on 62")
         );
         assert!(slid(Glide::PerNote, 12, &[12.0]).contains("bend 8191"));
+    }
+
+    /// WL Studio: an export plays the song's own instance. Meanwhile the live engine neither calls it nor keeps notes for
+    /// later, and afterwards the instance has the song's params again and starts afresh.
+    #[test]
+    fn an_export_borrows_the_running_plugin_and_gives_it_back() {
+        let plugin: SharedPlugin = Arc::new(Mutex::new(Told(Glide::PerNote, Vec::new())));
+        let params = Arc::new(ParamShared::new(&[0.25, 0.5]));
+        let new = || PluginInstrument::new(plugin.clone(), params.clone(), 48_000, 4, 64, true);
+        let context = ProcessContext {
+            sample_rate: 48_000.0,
+            tempo_bpm: 120.0,
+            start_beat: 0.0,
+            playing: false,
+        };
+        let block = |of: &mut PluginInstrument| of.process(&mut [0.0; 64], &mut [0.0; 64], context);
+        let told = || String::from_utf8(plugin.lock().unwrap().save_state().unwrap()).unwrap();
+        let mut live = new();
+        let lent = Lent::take(&plugin, &params, &[0.25, 0.5], 48_000).unwrap();
+        assert!(Lent::take(&plugin, &params, &[], 48_000).is_none(), "once");
+        let mut export = new().held(Hold::Lent(lent));
+        live.note_on(40, 1.0, 0.5);
+        block(&mut live);
+        assert_eq!(told(), "");
+        export.note_on(60, 1.0, 0.5);
+        export.set_parameter(1, 0.9);
+        block(&mut export);
+        assert_eq!(told(), "on 60");
+        drop(export);
+        assert_eq!(
+            f32::from_bits(params.pending[0].load(Ordering::Relaxed)),
+            0.25
+        );
+        assert!(
+            params.dirty[0].load(Ordering::Relaxed) && !params.dirty[1].load(Ordering::Relaxed)
+        );
+        assert!(params.stale.load(Ordering::Relaxed));
+        live.note_on(41, 1.0, 0.5);
+        block(&mut live);
+        assert_eq!(told(), "on 60, on 41", "the note from before is gone");
+        assert!(!params.stale.load(Ordering::Relaxed));
     }
 
     /// The workers wait for a plugin as the thread they render for does.

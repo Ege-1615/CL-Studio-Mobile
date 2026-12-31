@@ -55,8 +55,8 @@ mod web;
 pub(crate) use web::download;
 mod soundfonts;
 mod themes;
-pub use soundfonts::{SF2_EXT, SFZ_EXT, SOUNDFONT_EXTS, SOUNDFONTS_FOLDER};
-pub(crate) use soundfonts::{in_library, in_user_folder, is_sfz, is_soundfont};
+pub use soundfonts::{NKI_EXT, SF2_EXT, SFZ_EXT, SOUNDFONT_EXTS, SOUNDFONTS_FOLDER};
+pub(crate) use soundfonts::{in_library, in_user_folder, is_mapped, is_nki, is_sfz, is_soundfont};
 mod samples;
 pub use samples::{RECORDINGS_FOLDER, SAMPLE_EXTS, SAMPLES_FOLDER};
 pub(crate) mod content;
@@ -230,6 +230,7 @@ impl Pick {
                 "ogg",
                 SF2_EXT,
                 SFZ_EXT,
+                NKI_EXT,
                 PRESET_EXT,
                 FLMS_EXT,
                 FLGSYNTH_EXT,
@@ -240,7 +241,7 @@ impl Pick {
             Pick::Sample => &SAMPLE_EXTS,
             Pick::Midi => FileKind::Midi.extensions(),
             Pick::Theme => &["json"],
-            Pick::SoundFont => &[SF2_EXT, SFZ_EXT],
+            Pick::SoundFont => &SOUNDFONT_EXTS,
             Pick::Program => &["wav", "flac", "mp3", "ogg", DWP_EXT, SFZ_EXT],
         }
     }

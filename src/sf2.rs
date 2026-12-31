@@ -44,6 +44,10 @@ pub enum Sf2Error {
     TooLarge,
     /// Not a `RIFF` `sfbk` file.
     NotSoundFont,
+    /// A Kontakt instrument its maker locked to Kontakt (WL Studio).
+    Protected,
+    /// A Kontakt instrument that cannot be read, or without samples.
+    NotKontakt,
     /// `RIFF` `sfbk` file the engine cannot play: a chunk runs past its list (a file cut off in its sample data), a
     /// table or `sdta` `smpl` is missing, a table is not a whole number of records, the `phdr` has fewer than two (a
     /// patch and the terminal record), or a bag or generator index runs past its table or goes back.
@@ -57,6 +61,8 @@ impl fmt::Display for Sf2Error {
             Self::Unreadable => "Could not read SoundFont file",
             Self::TooLarge => "SoundFont file is too large",
             Self::NotSoundFont => "Not a SoundFont file",
+            Self::Protected => "Locked to Kontakt by its maker",
+            Self::NotKontakt => "No samples to play in this .nki",
             Self::Corrupted => "Corrupted SoundFont file",
         })
     }
@@ -82,6 +88,19 @@ pub fn presets(bytes: &[u8]) -> Result<Vec<Preset>, Sf2Error> {
 /// the file, with the controls it names ([`sfz_patch`], its `#include`s not read). An SFZ is text that the engine reads
 /// with its samples; any that reads lists.
 pub fn patches(path: &std::path::Path, bytes: &[u8]) -> Result<Vec<Preset>, Sf2Error> {
+    if crate::project_files::is_nki(path) {
+        use honeydew_audio::nki::{NkiError, parse};
+        parse(bytes).map_err(|error| match error {
+            NkiError::Protected => Sf2Error::Protected,
+            NkiError::Unknown | NkiError::Empty => Sf2Error::NotKontakt,
+        })?;
+        // Named after the file, as an SFZ is: the name inside is often an older one's.
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        return Ok(vec![Preset {
+            name: name.into_owned(),
+            ..Preset::default()
+        }]);
+    }
     if !crate::project_files::is_sfz(path) {
         return presets(bytes);
     }

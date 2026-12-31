@@ -60,6 +60,8 @@ pub enum RenderError {
     Build(EngineError),
     /// No audible frame: `The song has no sound`.
     Silent,
+    /// The first pass had sound and the second none (WL Studio).
+    Lost,
     /// The range is longer than [`MAX_SECS`].
     TooLong,
     /// The web's archive of the stems could not be made (past zip's 4 GiB).
@@ -79,6 +81,8 @@ const TAIL_SECS: usize = 30;
 const QUIET_SECS: usize = 2;
 /// −90.3 dBFS: a tail frame below it on both channels is silence, which the 16-bit intermediate stores as 0.
 const SILENT: f32 = 1.0 / 32_768.0;
+/// +24 dBFS: no sample is louder (WL Studio).
+const LOUDEST: f32 = 16.0;
 
 /// The longest range rendered, in seconds (from when the whole render was held in memory).
 pub const MAX_SECS: u32 = 30 * 60;
@@ -295,6 +299,17 @@ impl Render {
         self.pass.ended()
     }
 
+    /// Pass 1 to its end, each block it renders handed to `seen` too.
+    #[cfg(test)]
+    pub(crate) fn watch(&mut self, seen: &mut dyn FnMut(&[f32])) {
+        while let Some((at, block)) = self.pass.next() {
+            seen(block);
+            for (frame, f) in block.as_chunks::<2>().0.iter().zip(at..) {
+                self.kept.frame(f, frame);
+            }
+        }
+    }
+
     /// How far pass 1 is, 0 to 1: the range rendered (the tail, which ends after 2 s of silence, counts 2 s).
     pub fn progress(&self) -> f32 {
         let pass = &self.pass;
@@ -326,6 +341,7 @@ impl Render {
             peak: spec.normalize.then_some(kept.peak),
             out: [Vec::with_capacity(2 * BLOCK), Vec::with_capacity(2 * BLOCK)],
             handed: 0,
+            heard: false,
         })
     }
 }
@@ -342,9 +358,16 @@ pub struct Stream {
     /// Processed frames not handed out yet, but for the first `handed`, which the last step handed out.
     out: [Vec<f32>; 2],
     handed: usize,
+    /// An audible frame was handed out.
+    heard: bool,
 }
 
 impl Stream {
+    /// Pass 2 had sound, as pass 1 did (WL Studio): one that ends without has lost it, and is no file to keep.
+    pub fn heard(&self) -> bool {
+        self.heard
+    }
+
     /// The frames the stream hands out in all.
     pub fn frames(&self) -> usize {
         self.pass.end - self.start
@@ -373,6 +396,8 @@ impl Stream {
             return None;
         }
         self.handed = self.out[0].len().min(BLOCK);
+        let mut handed = self.out.iter().flat_map(|out| &out[..self.handed]);
+        self.heard |= handed.any(|x| x.abs() > AUDIBLE);
         Some([&self.out[0][..self.handed], &self.out[1][..self.handed]])
     }
 
@@ -485,6 +510,13 @@ impl Pass {
         self.engine.render(block, 2);
         for (frame, f) in block.as_chunks_mut::<2>().0.iter_mut().zip(done..) {
             for x in frame.iter_mut() {
+                // As the device plays it: a value that is no number is silence. One an effect blew up would, normalized,
+                // leave the rest of the song none.
+                *x = if x.is_finite() {
+                    x.clamp(-LOUDEST, LOUDEST)
+                } else {
+                    0.0
+                };
                 *x = shape(*x, f, self.range, self.tail, self.high_quality);
             }
             self.quiet = quiet(self.quiet, f >= self.range, frame);

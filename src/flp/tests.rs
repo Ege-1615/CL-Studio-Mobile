@@ -560,7 +560,7 @@ fn tempo_and_pitch_automation_clips_import() {
 #[test]
 fn a_tempo_clip_keeps_its_min_and_max() {
     let at = |bpm: f64| ((bpm - 10.0) / 512.0 * 12800.0) as i32;
-    let import_with = |window: (f32, f32)| {
+    let import_with = |window: (f32, f32), len: u32| {
         let mut data = vec![0u8; 17];
         data.extend(3u32.to_le_bytes());
         for (delta, value) in [(0.0f64, 0.0f64), (2.0, 1.0), (2.0, 0.5)] {
@@ -574,7 +574,7 @@ fn a_tempo_clip_keeps_its_min_and_max() {
         let mut link = vec![0u8; 20];
         link[2..4].copy_from_slice(&1u16.to_le_bytes());
         link[8..12].copy_from_slice(&0x4000_0005u32.to_le_bytes());
-        let mut clip = old_item(0, 0, 384, window);
+        let mut clip = old_item(0, 0, len, window);
         clip[6..8].copy_from_slice(&1u16.to_le_bytes());
         let events = vec![
             ev(id::VERSION, Value::var(b"20.8.4.2576\0".to_vec())),
@@ -609,13 +609,43 @@ fn a_tempo_clip_keeps_its_min_and_max() {
         }
     };
     near(
-        import_with((-1.0, -1.0)),
+        import_with((-1.0, -1.0), 384),
         &[(0, 60.0), (256, 180.0), (512, 120.0)],
     );
     // From its second beat on: a beat in, the line is at 120.
     near(
-        import_with((1.0, 4.0)),
+        import_with((1.0, 4.0), 384),
         &[(0, 120.0), (128, 180.0), (384, 120.0)],
+    );
+    // Cut on its right a beat into its line: it runs up to there, and ends on the value it has there.
+    near(import_with((0.0, 1.0), 96), &[(0, 60.0), (128, 120.0)]);
+}
+
+/// WL Studio: a segment FL holds (mode 2 of the point it leads to) stays at its first value up to that point.
+#[test]
+fn a_held_automation_segment_is_no_ramp() {
+    let mut data = vec![0u8; 17];
+    data.extend(3u32.to_le_bytes());
+    for (delta, value, mode) in [
+        (0.0f64, 0.0f64, 0u32),
+        (2.0, 1.0, 0xFF00_0002),
+        (2.0, 0.0, 0),
+    ] {
+        data.extend(delta.to_le_bytes());
+        data.extend(value.to_le_bytes());
+        data.extend((-0.5f32).to_le_bytes());
+        data.extend(mode.to_le_bytes());
+    }
+    let points = super::import::auto_points(&data).unwrap();
+    use honeydew_audio::automation::{Shape, ShapeKind};
+    let hold = Shape {
+        kind: ShapeKind::Square,
+        tension: 100,
+    };
+    let line = Shape::default();
+    assert_eq!(
+        points,
+        [(0.0, 0.0, hold), (2.0, 1.0, line), (4.0, 0.0, line)]
     );
 }
 

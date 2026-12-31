@@ -206,6 +206,8 @@ fn decode_run(bytes: &[u8], run: &mut Run<'_>) -> Result<SampleData, DecodeError
         },
         (Some(b"fLaC"), _) => guarded("FLAC decoder panicked", || decode_flac(bytes, run)),
         (Some(b"OggS"), _) => guarded("Ogg decoder panicked", || decode_ogg(bytes, run)),
+        (Some(magic), _) if magic == crate::ncw::MAGIC => crate::ncw::decode(bytes, run.max_frames),
+        (Some(b"FORM"), Some(b"AIFF" | b"AIFC")) => crate::ncw::decode_aiff(bytes, run.max_frames),
         // MP3 has no magic, so it is the catch-all: its reader skips junk up to the first frame that a similar frame
         // follows.
         _ => mp3(run),

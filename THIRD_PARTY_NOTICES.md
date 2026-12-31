@@ -533,3 +533,19 @@ them, so that a project's settings carry over. No code of it is included.
 
 > Copyright (c) 2008 Paul Kellett. mda VST Plug-ins, <http://mda.smartelectronix.com/>, released under the MIT license or the
 > GNU General Public License, version 2 or later.
+
+## ConvertWithMoss (DirectWave and Kontakt file formats)
+
+How WL Studio reads and writes DirectWave programs (`crates/audio/src/dwp.rs`) and reads Kontakt instruments and NCW samples
+(`crates/audio/src/nki.rs`, `crates/audio/src/ncw.rs`) follows the format documentation and the Java source of
+[ConvertWithMoss](https://github.com/git-moss/ConvertWithMoss), written anew in Rust. The test file
+`crates/audio/tests/fixtures/kontakt-6.8.nki` is one of its templates, unmodified; it is not part of the app.
+
+> Copyright (c) Jürgen Moßgraber, <http://www.mossgrabers.de>. GNU Lesser General Public License, version 3
+> (<https://www.gnu.org/licenses/lgpl-3.0.html>), which adds permissions to the [GNU GPL version 3](LICENSE).
+
+## FastLZ (Kontakt instruments)
+
+`crates/audio/src/nki.rs` unpacks Kontakt's chunks as FastLZ does, in Rust of its own.
+
+> FastLZ, Copyright (C) 2005-2020 Ariya Hidayat, <https://github.com/ariya/FastLZ>, MIT license.

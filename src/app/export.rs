@@ -94,6 +94,10 @@ impl HoneydewApp {
     /// The export under way is over: its busy screen goes. One still away stops, and its job comes back to be dropped.
     fn export_over(&mut self, ctx: &egui::Context) {
         self.export = None;
+        let without = crate::plugins::take_unrendered();
+        if !without.is_empty() {
+            self.files.rendered_without(without);
+        }
         ctx.request_repaint();
         self.nav
             .overlays

@@ -589,8 +589,34 @@ pub(super) fn lane_points(lane: &Lane, end_beat: f64) -> Result<Vec<(u64, f32)>,
                 points.push((tick, *value));
             }
         }
+        points.extend(last_value(clip, &playback).filter(|(tick, _)| *tick < end_tick));
     }
     Ok(points)
+}
+
+/// The value the line of automation `clip` ends on, at the tick after its last (WL Studio): the clip's own ticks leave
+/// out a point right on its end, so a line that drops back there would leave its param where it was before for the rest
+/// of the song. `playback`: its events ([`automation_clip`]). `None` where nothing lies on the end. A step there in the
+/// middle of the content is the part cut off: the value before it stays.
+fn last_value(clip: &Clip, playback: &Clip) -> Option<(u64, f32)> {
+    let (pass, visible) = (clip.loop_ticks()?, clip.visible_ticks());
+    let end = (clip.offset_beats * f64::from(PPQ) + visible).rem_euclid(pass);
+    // The end of a pass is its last tick's, not the next one's first.
+    let end = if end < 0.5 { pass } else { end };
+    let mut there = playback.events.iter().filter_map(|event| match event {
+        Event::Automation { pos, value, .. } => {
+            ((f64::from(*pos) - end).abs() < 0.5).then_some((*pos, *value))
+        }
+        _ => None,
+    });
+    let first = there.next()?;
+    let content = playback.events.last().map(Event::pos);
+    let (_, value) = match content == Some(first.0) {
+        true => there.last().unwrap_or(first),
+        false => first,
+    };
+    let tick = u64::from(clip.start_tick) + visible.round() as u64;
+    Some((tick, value))
 }
 
 /// How many event plays the song's playing clips expand to, at most, over all their loop passes (a hostile file: a
@@ -739,6 +765,47 @@ pub(super) fn beat_frame(beat: f64, sample_rate: f32, tempo_bpm: f32) -> Result<
 mod tests {
     use super::*;
     use crate::song::Lane;
+
+    /// WL Studio: an automation clip leaves its param where its line ends. The last point is on the clip's end, where a
+    /// steep drop back to 0 was never played: the param kept the value before it for the rest of the song.
+    #[test]
+    fn a_param_keeps_the_value_its_automation_clip_ends_on() {
+        use crate::song::points::{self, Point, PointKey, raw};
+        let last = |pts: &[(u32, f32)], visible: f64, offset: f64| {
+            let mut lane = Lane::new(LaneKind::Automation);
+            let clip = lane.add_clip(1920, 4.0);
+            let pts = pts.iter().map(|&(tick, value)| Point {
+                tick,
+                value: raw(value),
+                ..Default::default()
+            });
+            points::set_points(clip, PointKey::Automation, pts.collect());
+            (clip.visible_len_beats, clip.offset_beats) = (visible, offset);
+            let points = lane_points(&lane, 100.0).unwrap();
+            let (tick, value) = points.last().copied().unwrap();
+            (tick, (value * 100.0).round() as i32)
+        };
+        let (beat, bar) = (PPQ, 4 * PPQ);
+        let end = u64::from(1920 + bar);
+        // On through the clip, off on its end: in one step, or down a ramp.
+        assert_eq!(
+            last(&[(0, 0.0), (beat, 1.0), (bar, 1.0), (bar, 0.0)], 4.0, 0.0),
+            (end, 0)
+        );
+        assert_eq!(last(&[(0, 1.0), (bar, 0.0)], 4.0, 0.0), (end, 0));
+        assert_eq!(last(&[(0, 1.0), (bar, 0.0)], 0.0, 0.0), (end, 0));
+        // Two passes of the content end as the second does.
+        let two = last(&[(0, 1.0), (bar, 0.0)], 8.0, 0.0);
+        assert_eq!(two, (end + u64::from(bar), 0));
+        // A clip cut where its line steps to another value ends before the step.
+        let cut = last(&[(0, 0.2), (beat, 0.2), (beat, 1.0), (bar, 1.0)], 1.0, 0.0);
+        assert_eq!(cut, (1920 + u64::from(beat), 20));
+        // The window of a clip that starts late in its content.
+        assert_eq!(
+            last(&[(0, 1.0), (bar, 0.0)], 3.0, 1.0),
+            (1920 + u64::from(3 * beat), 0)
+        );
+    }
 
     /// Each note's note-off is clamped to its clip's length, and so is a drum hit's (`drums.rs`). So no note or hit
     /// adds to the song's end, whatever its length: one longer than its clip (however long), of length 0 or negative,

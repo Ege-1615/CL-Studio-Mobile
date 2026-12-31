@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{Color32, Context, Id, Pos2};
 
-use crate::project_files::{SF2_EXT, SOUNDFONT_EXTS, is_sfz};
+use crate::project_files::{SF2_EXT, SOUNDFONT_EXTS, is_mapped};
 use crate::settings::Settings;
 use crate::sf2::{Preset, Sf2Error};
 use crate::ui::UiCtx;
@@ -192,7 +192,7 @@ impl SoundFontPicker {
             };
             let read = library.read(&path).map_err(|_| Sf2Error::NotFound);
             match read.and_then(|bytes| crate::sf2::patches(&path, &bytes)) {
-                Ok(patches) if is_sfz(&path) => {
+                Ok(patches) if is_mapped(&path) => {
                     let open = Open::new(
                         path.clone(),
                         patches.clone(),

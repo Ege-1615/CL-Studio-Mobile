@@ -70,6 +70,10 @@ use crate::ui::views::Answer;
 
 /// The export messages.
 pub const NO_SOUND: &str = "The song has no sound";
+/// WL Studio: a render whose second pass came out silent, though the first had sound.
+pub const LOST_SOUND: &str = "The render came out silent, so no file was written";
+/// WL Studio: under it, the plugins an export was rendered without.
+pub const LEFT_OUT: &str = "Rendered without these plugins, which did not start:";
 pub const RENDER_FAILED: &str = "An error occurred while rendering";
 pub const NO_DATA: &str = "Error: no data to save";
 pub const ARCHIVE_FAILED: &str = "Failed to export archive";
@@ -392,9 +396,17 @@ impl ProjectFiles {
     pub fn render_failed(&mut self, error: &RenderError) {
         let line = match error {
             RenderError::Silent => NO_SOUND,
+            RenderError::Lost => LOST_SOUND,
             _ => RENDER_FAILED,
         };
         self.message = Some(vec![line.into()]);
+    }
+
+    /// The export was rendered without the plugins `names` (WL Studio): said once it is over, below any message of its
+    /// own.
+    pub fn rendered_without(&mut self, names: Vec<String>) {
+        let lines = std::iter::once(LEFT_OUT.to_owned()).chain(names);
+        self.message.get_or_insert_default().extend(lines);
     }
 
     /// `event` finishes the export write under way, or a stem's.
@@ -726,6 +738,9 @@ impl Job {
                     // The step after the last block ends the file, and drops the stream's engine where the job was
                     // made ([`Self::runs_anywhere`]).
                     if stream.done() {
+                        if !stream.heard() {
+                            return Some(Done::Failed(RenderError::Lost));
+                        }
                         let bytes = encoder.finish();
                         return match self.split {
                             None => Some(Done::File(bytes)),
