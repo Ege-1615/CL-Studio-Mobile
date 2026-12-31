@@ -33,6 +33,8 @@ Windows version and, as an experiment, on 64-bit Android phones.
 - Plugin presets listed under `VSTS/<plugin>/Presets`: the ones a plugin tells, `.vstpreset` files, and FabFilter, Valhalla,
   Vital and Surge XT's own
 - DWP creator: a `.dwp` instrument of your own samples
+- WL Library Player: opens Kontakt instruments (`.nki` with `.wav`, `.aif` or `.ncw` samples) without Kontakt, on the phone and
+  the PC. Encrypted libraries and the libraries' own scripts and windows aren't supported
 - VST2, VST3 and CLAP plugins on Windows, with slide notes, and on 64-bit Android phones (experimental: SETTINGS >
   Plugins > `Download`, without the plugins' own windows); `.sf2` and `.dwp` instruments from
   your own library and SoundFont folders
@@ -50,5 +52,6 @@ every release.
 
 GPL-3.0-or-later. WL Studio is a modified version of [Honeydew](https://github.com/daijro/honeydew) by The Honeydew
 contributors, and the WL Studio Plugins are modified versions of
-[Lemon Studio](https://github.com/ItsAlphaNeon/Lemon-Studio)'s by ItsAlphaNeon. It isn't connected to Image-Line, the
+[Lemon Studio](https://github.com/ItsAlphaNeon/Lemon-Studio)'s by ItsAlphaNeon. The DirectWave and Kontakt formats are read as
+[ConvertWithMoss](https://github.com/git-moss/ConvertWithMoss) (LGPL-3.0) by Jürgen Moßgraber does. It isn't connected to Image-Line, the
 maker of FL Studio.
